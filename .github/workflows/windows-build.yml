@@ -33,6 +33,14 @@ jobs:
       - run: npm run build
       - run: cargo metadata --manifest-path src-tauri/Cargo.toml --no-deps --format-version 1
       - run: cargo build --manifest-path src-tauri/Cargo.toml --lib --bin gcal-desktop-widget
+      - name: Capture Rust dependency lock and formatted sources
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-snapshot
+          path: |
+            src-tauri/src/*.rs
+            src-tauri/Cargo.lock
       - run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: npm run tauri -- build
       - name: Verify both Windows binaries
