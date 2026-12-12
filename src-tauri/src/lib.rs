@@ -1,3 +1,5 @@
+pub mod oauth;
+pub mod gcal;
 pub mod credentials;
 pub mod models;
 pub fn run() {
