@@ -1,0 +1,33 @@
+{
+  "statuses": [
+    "needs_credentials",
+    "signed_out",
+    "signed_in",
+    "expired"
+  ],
+  "errors": [
+    "auth_expired",
+    "offline",
+    "rate_limited",
+    "invalid_credentials",
+    "api_error"
+  ],
+  "authState": {
+    "status": "signed_in",
+    "sessionId": "test-login-a",
+    "lastRequestId": 0
+  },
+  "expiredError": {
+    "kind": "auth_expired",
+    "message": "다시 로그인해 주세요."
+  },
+  "event": {
+    "id": "1",
+    "title": "테스트",
+    "allDay": true,
+    "startDate": "2026-12-12",
+    "endDate": "2026-12-12",
+    "memo": "",
+    "isRecurringInstance": false
+  }
+}

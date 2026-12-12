@@ -1,0 +1,24 @@
+{
+  "identifier": "main-capability",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
+    "dialog:allow-open",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://calendar.google.com/*"
+        },
+        {
+          "url": "https://www.google.com/calendar/*"
+        }
+      ]
+    },
+    "autostart:default"
+  ]
+}

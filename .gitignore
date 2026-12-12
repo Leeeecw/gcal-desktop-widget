@@ -1,0 +1,12 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+client_secret*.json
+.env*
+.superpowers/
+*.log
+*.pfx
+*.pem
+*.key
+

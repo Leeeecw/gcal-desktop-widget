@@ -1,0 +1,58 @@
+name: Windows
+on:
+  push:
+    branches: [main, feat/windows-gcal-widget]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+      - name: Verify required application icons
+        shell: pwsh
+        run: |
+          foreach ($file in @('src-tauri/icons/icon.ico', 'src-tauri/icons/icon.png')) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
+              throw "Required icon missing or empty: $file"
+            }
+          }
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: cargo metadata --manifest-path src-tauri/Cargo.toml --no-deps --format-version 1
+      - run: cargo build --manifest-path src-tauri/Cargo.toml --lib --bin gcal-desktop-widget
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: npm run tauri -- build
+      - name: Verify both Windows binaries
+        shell: pwsh
+        run: |
+          $release = 'src-tauri/target/release'
+          $app = Get-Item -LiteralPath "$release/gcal-desktop-widget.exe" -ErrorAction Stop
+          $installers = @(Get-ChildItem -LiteralPath "$release/bundle/nsis" -Filter '*.exe' -File -ErrorAction Stop)
+          if ($app.Length -eq 0 -or $installers.Count -eq 0 -or ($installers | Where-Object { $_.Length -eq 0 })) {
+            throw 'The application or NSIS installer is missing or empty.'
+          }
+      - name: Upload NSIS installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+      - name: Upload application executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-exe
+          path: src-tauri/target/release/gcal-desktop-widget.exe
+          if-no-files-found: error

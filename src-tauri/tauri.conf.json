@@ -1,0 +1,41 @@
+{
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "decorations": false,
+        "resizable": true,
+        "transparent": true,
+        "skipTaskbar": true,
+        "width": 520,
+        "height": 460,
+        "minWidth": 380,
+        "minHeight": 340,
+        "title": "월간 캘린더",
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  },
+  "identifier": "com.leeeecw.gcalwidget",
+  "productName": "GCal Desktop Widget",
+  "version": "0.1.0"
+}
