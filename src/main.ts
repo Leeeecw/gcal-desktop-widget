@@ -11,6 +11,7 @@ import {
   refreshDialog,
   dialog,
 } from './ui/eventModal'
+import { koreanDay } from './calendar/korean'
 import { setupModal } from './ui/setupModal'
 import { bindResize } from './ui/resize'
 
@@ -52,10 +53,15 @@ function render() {
     handler = () => leave(false, false)
   } else if (notice) {
     text = notice
-    label = '닫기'
-    handler = () => {
-      notice = ''
-      render()
+    if (started && sync.auth.status === 'signed_out') {
+      label = '다시 로그인'
+      handler = connect
+    } else {
+      label = '닫기'
+      handler = () => {
+        notice = ''
+        render()
+      }
     }
   } else if (hint) {
     text = hint.text
@@ -64,8 +70,9 @@ function render() {
     else if (signed && sync.issue?.kind !== 'invalid_credentials')
       handler = refresh
   } else if (started && !signed) {
-    text = 'Google 캘린더를 연결해 일정을 확인하세요.'
-    label = sync.auth.status === 'needs_credentials' ? '연결하기' : '로그인'
+    text = 'Google 캘린더와 일정을 동기화하세요.'
+    label =
+      sync.auth.status === 'needs_credentials' ? '연결하기' : 'Google로 로그인'
     if (sync.auth.status === 'signed_out') handler = connect
   }
   banner.hidden = !text
@@ -94,7 +101,16 @@ function select(delta: number) {
 }
 function openDate(date: string, events: CalendarEvent[]) {
   if (!sync.auth.sessionId) {
+    if (pending) return
     showSetup()
+    const caption = dialog.querySelector('#caption')
+    if (caption) {
+      caption.textContent = date.slice(5).replace('-', '월 ') + '일'
+      const detail = document.createElement('p')
+      detail.className = 'date-detail'
+      detail.textContent = koreanDay(date).description
+      caption.after(detail)
+    }
     return
   }
   dayList(sync, date, events)
@@ -174,6 +190,17 @@ async function boot() {
     on('refresh', refresh),
     on<boolean>('lock-changed', lockState),
     on('open-setup', showSetup),
+    on('login', () => {
+      if (
+        pending ||
+        dialog.dataset.saving ||
+        (dialog.open && sync.auth.sessionId)
+      )
+        return
+      if (started && ['signed_out', 'expired'].includes(sync.auth.status)) {
+        void connect()
+      } else showSetup()
+    }),
     on<string>('warning', warn),
     on<{ retiredId: string; auth: AuthState }>(
       'auth-changed',

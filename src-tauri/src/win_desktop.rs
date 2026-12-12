@@ -103,7 +103,41 @@ pub fn set_lock(w: &WebviewWindow, locked: bool) -> ApiResult<WindowPrefs> {
     write(w, next(w))?;
     Ok(prefs(w))
 }
+// Keep manual access possible even when a previous maximized window covered
+// the whole monitor. Preserve custom sizes and the position lock otherwise.
+fn login_geometry(p: WindowPrefs, screens: &[MonitorWorkArea]) -> WindowPrefs {
+    let full = screens.iter().any(|m| {
+        p.x == m.x && p.y == m.y
+            && (p.width as f64 * m.scale).round() >= m.width as f64
+            && (p.height as f64 * m.scale).round() >= m.height as f64
+    });
+    if full {
+        let default = WindowPrefs::default();
+        WindowPrefs { width: default.width, height: default.height, ..p }
+    } else {
+        p
+    }
+}
+
 pub fn restore_desktop_widget(w: &WebviewWindow) {
+    place(w, false);
+}
+
+pub fn reveal(w: &WebviewWindow, login: bool) {
+    #[cfg(windows)]
+    native::allow_foreground();
+    place(w, login);
+    let _ = w.set_focus();
+}
+
+pub fn return_to_desktop(w: &WebviewWindow) {
+    #[cfg(windows)]
+    native::send_back(w);
+    #[cfg(not(windows))]
+    let _ = w;
+}
+
+fn place(w: &WebviewWindow, login: bool) {
     let old = prefs(w);
     let primary = w.primary_monitor().ok().flatten();
     let areas: Vec<_> = w
@@ -124,6 +158,7 @@ pub fn restore_desktop_widget(w: &WebviewWindow) {
             }
         })
         .collect();
+    let old = if login { login_geometry(old, &areas) } else { old };
     if let Some(p) = clamp_window_prefs(old, &areas) {
         let _ = w.set_min_size(Some(LogicalSize::new(p.width.min(380), p.height.min(340))));
         let _ = w.set_position(PhysicalPosition::new(p.x, p.y));
@@ -149,7 +184,7 @@ pub fn apply_desktop_widget_style(w: &WebviewWindow) {
 mod native {
     use super::*;
     use std::sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         OnceLock,
     };
     use windows_sys::Win32::{
@@ -161,6 +196,22 @@ mod native {
     };
     static WINDOW: OnceLock<WebviewWindow> = OnceLock::new();
     static CHANGE: AtomicU64 = AtomicU64::new(0);
+    static FOREGROUND: AtomicBool = AtomicBool::new(false);
+    pub fn allow_foreground() {
+        FOREGROUND.store(true, Ordering::Relaxed);
+    }
+    pub fn send_back(w: &WebviewWindow) {
+        if FOREGROUND.swap(false, Ordering::Relaxed) {
+            if let Ok(handle) = w.hwnd() {
+                unsafe {
+                    SetWindowPos(
+                        handle.0 as HWND, HWND_BOTTOM, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+        }
+    }
     fn recover_later() {
         let seq = CHANGE.fetch_add(1, Ordering::Relaxed) + 1;
         tauri::async_runtime::spawn(async move {
@@ -181,7 +232,7 @@ mod native {
         _: usize,
     ) -> isize {
         match msg {
-            WM_WINDOWPOSCHANGING if lp != 0 => {
+            WM_WINDOWPOSCHANGING if lp != 0 && !FOREGROUND.load(Ordering::Relaxed) => {
                 // Windows provides a writable WINDOWPOS for this message only.
                 let pos = &mut *(lp as *mut WINDOWPOS);
                 if pos.flags & SWP_NOZORDER == 0 {
@@ -222,7 +273,7 @@ mod native {
                 ShowWindow(h, SW_SHOWNOACTIVATE);
                 SetWindowPos(
                     h,
-                    HWND_BOTTOM,
+                    if FOREGROUND.load(Ordering::Relaxed) { HWND_TOP } else { HWND_BOTTOM },
                     0,
                     0,
                     0,
@@ -236,6 +287,19 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn login_recovers_full_screen_size_without_changing_normal_preferences() {
+        let large = WindowPrefs {
+            x: 0, y: 0, width: 2560, height: 1440, locked: true,
+        };
+        let bounds = MonitorWorkArea {
+            x: 0, y: 0, width: 2560, height: 1400, scale: 1., primary: true,
+        };
+        let restored = login_geometry(large.clone(), &[bounds.clone()]);
+        assert_eq!((restored.width, restored.height, restored.locked), (520, 460, true));
+        assert_eq!(login_geometry(restored.clone(), &[bounds]), restored);
+        assert_eq!(login_geometry(large.clone(), &[]), large);
+    }
     #[test]
     fn geometry_burst_and_close_flush() {
         let mut g = Geometry {

@@ -29,6 +29,16 @@ impl OAuthClientCredentials {
         if self.client_id.is_empty() || self.client_secret.is_empty() {
             return Err("클라이언트 ID와 보안 비밀번호를 모두 입력해 주세요.".into());
         }
+        let valid_id = self.client_id.strip_suffix(".apps.googleusercontent.com")
+            .and_then(|name| name.split_once('-'))
+            .is_some_and(|(project, suffix)| {
+                !project.is_empty() && project.bytes().all(|b| b.is_ascii_digit())
+                    && !suffix.is_empty()
+                    && suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            });
+        if !valid_id || self.client_secret.contains(char::is_whitespace) {
+            return Err("Google Cloud의 데스크톱 앱용 인증 파일을 불러오세요. 계정 이메일과 비밀번호는 입력하지 마세요.".into());
+        }
         self.encode()?;
         Ok(self)
     }
@@ -198,6 +208,15 @@ mod tests {
         }
     }
     #[test]
+    fn rejects_account_names_and_incomplete_oauth_ids() {
+        for client_id in ["person@example.invalid", "123-", "test.apps.googleusercontent.com",
+            "123-a.apps.googleusercontent.com.bad", "123-a b.apps.googleusercontent.com"] {
+            assert!(OAuthClientCredentials {
+                client_id: client_id.into(), client_secret: "fixture".into(),
+            }.validated().is_err());
+        }
+    }
+    #[test]
     fn validates_desktop_before_write() {
         assert!(parse_installed_client_secret_json(r#"{"web":{}}"#)
             .err()
@@ -211,8 +230,8 @@ mod tests {
         ] {
             assert!(parse_installed_client_secret_json(bad).is_err())
         }
-        let c=parse_installed_client_secret_json(r#"{"installed":{"client_id":"cid","client_secret":"sec","redirect_uris":["http://localhost"]}}"#).unwrap();
-        assert_eq!(c.client_id, "cid")
+        let c=parse_installed_client_secret_json(r#"{"installed":{"client_id":"123-example.apps.googleusercontent.com","client_secret":"sec","redirect_uris":["http://localhost"]}}"#).unwrap();
+        assert_eq!(c.client_id, "123-example.apps.googleusercontent.com")
     }
     fn roundtrip(s: &dyn SecretStore) {
         let c = OAuthClientCredentials {

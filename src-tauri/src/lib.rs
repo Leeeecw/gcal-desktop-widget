@@ -40,6 +40,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             serde_json::json!({"retiredId":id,"auth":state}),
         );
     });
+    let needs_login = auth.status().status != models::AuthStatus::SignedIn;
     app.manage(Backend {
         auth,
         google: gcal::GcalClient::new("https://www.googleapis.com/calendar/v3", oauth::TOKEN_URL),
@@ -56,9 +57,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         app.autolaunch().is_enabled().unwrap_or(false),
         None::<&str>,
     )?;
-    let setup = item("setup", "인증 재설정")?;
+    let login = item("login", "Google 로그인 / 계정")?;
+    let setup = item("setup", "인증 설정")?;
     let exit = item("exit", "종료")?;
-    let menu = Menu::with_items(app, &[&restore, &lock, &refresh, &autostart, &setup, &exit])?;
+    let menu = Menu::with_items(app, &[&restore, &login, &lock, &refresh, &autostart, &setup, &exit])?;
     app.manage(desktop::Desktop::new(saved, dir, lock));
     let icon = app
         .default_window_icon()
@@ -74,7 +76,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             match ev.id().as_ref() {
-                "restore" => desktop::restore_desktop_widget(&w),
+                "restore" => desktop::reveal(&w, false),
                 "lock" => {
                     let _ = desktop::set_lock(&w, !desktop::prefs(&w).locked);
                 }
@@ -93,8 +95,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                         let _ = w.emit("widget://warning", "자동 실행 설정을 저장할 수 없습니다.");
                     }
                 }
+                "login" => {
+                    let signed_out = app.state::<Backend>().auth.status().status != models::AuthStatus::SignedIn;
+                    desktop::reveal(&w, signed_out);
+                    let _ = w.emit("widget://login", ());
+                }
                 "setup" => {
-                    desktop::restore_desktop_widget(&w);
+                    desktop::reveal(&w, false);
                     let _ = w.emit("widget://open-setup", ());
                 }
                 "exit" => {
@@ -112,7 +119,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             } = ev
             {
                 if let Some(w) = tray.app_handle().get_webview_window("main") {
-                    desktop::restore_desktop_widget(&w);
+                    desktop::reveal(&w, false);
                 }
             }
         })
@@ -122,11 +129,16 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         WindowEvent::Moved(_)
         | WindowEvent::Resized(_)
         | WindowEvent::ScaleFactorChanged { .. } => desktop::debounce(&win),
+        WindowEvent::Focused(false) => desktop::return_to_desktop(&win),
         WindowEvent::CloseRequested { .. } => desktop::flush(&win),
         _ => {}
     });
     desktop::apply_desktop_widget_style(&main);
-    desktop::restore_desktop_widget(&main);
+    if needs_login {
+        desktop::reveal(&main, true);
+    } else {
+        desktop::restore_desktop_widget(&main);
+    }
     Ok(())
 }
 
@@ -162,7 +174,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(w) = app.get_webview_window("main") {
-                desktop::restore_desktop_widget(&w)
+                desktop::reveal(&w, false)
             }
         }))
         .plugin(tauri_plugin_dialog::init())

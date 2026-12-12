@@ -6,16 +6,22 @@ Windows 10·11 x64용 Google 캘린더 위젯입니다. 기본 캘린더 하나�
 
 - 설치하려면 `windows-installer` 압축 안의 `*-setup.exe`를 실행하세요. 설치 없이 쓰려면 `windows-exe` 안의 `gcal-desktop-widget.exe`만 원하는 폴더에 두고 실행하세요. 두 파일 중 하나만 선택하세요.
 - [GitHub Actions의 Windows 작업](https://github.com/Leeeecw/gcal-desktop-widget/actions/workflows/windows-build.yml)에서 최신 소스와 일치하는 성공한 빌드를 선택하고 **Artifacts**에서 받습니다. 개인용 서명 없는 빌드입니다. WebView2 런타임이 필요합니다.
-- 프로그램은 바탕화면 뒤쪽에 머물며 작업 표시줄에는 보이지 않습니다. 알림 영역에서 흑백 달력 아이콘을 클릭하거나 우클릭해 **표시/복구**를 선택하세요. Win + D 이후에도 같은 방법으로 복구할 수 있습니다. 자동 복구는 Windows 버전에 따라 다를 수 있습니다.
-- 상단의 빈 곳이나 월 제목으로 이동하고 가장자리 또는 모서리를 끌어 크기를 바꿉니다. 자물쇠를 누르면 둘 다 잠깁니다. 자동 실행과 종료는 트레이 메뉴에 있습니다.
+- 바탕화면에서 위젯을 찾기 어려우면 알림 영역의 흑백 달력 아이콘을 클릭하세요. 우클릭 후 **표시/복구**를 선택하거나 실행 파일을 한 번 더 열어도 됩니다. 다른 창으로 전환하면 위젯이 다시 뒤로 갑니다.
+- 상단 빈 곳이나 월 제목을 잡아 이동하고 가장자리나 모서리를 끌어 크기를 바꿉니다. 자물쇠를 누르면 위치와 크기가 잠깁니다. 자동 실행과 종료는 트레이 메뉴에 있습니다.
+
+## 음력과 대한민국 공휴일
+
+- 날짜 옆의 작은 숫자는 음력 월과 일입니다. **윤6.1**은 윤6월 초하루입니다. 날짜에 마우스를 올리거나 날짜를 누르면 음력과 공휴일 이름을 확인할 수 있습니다. 로그인하지 않아도 표시됩니다.
+- 빨간색 공휴일은 Google에 저장되지 않으며 일정 수에 포함되지 않습니다. 창이 좁아 이름이 줄어들면 날짜 위에 마우스를 올리세요. **+숫자**는 그날의 접힌 Google 일정 수입니다.
+- [한국 음력 변환 라이브러리](https://github.com/usingsky/korean_lunar_calendar_js)를 사용하며 양력 2050년 12월까지 지원합니다. [한국천문연구원 월력요항](https://astro.kasi.re.kr/kor/life/post/calendarData?year=2027)과 [관공서의 공휴일에 관한 규정](https://www.law.go.kr/법령/관공서의공휴일에관한규정)을 기준으로 2000~2050년의 정기 공휴일과 대체공휴일을 계산합니다. 미래의 법령 변경, 선거일, 임시공휴일은 자동 갱신되지 않습니다. 지역별 휴일은 포함하지 않습니다.
 
 ## Google 연결
 
-1. [Google Cloud 콘솔](https://console.cloud.google.com/)에서 개인용 프로젝트를 만들고 [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)를 사용 설정하세요.
-2. Google Auth Platform에서 브랜딩과 연락처를 설정하고 **대상(Audience)**을 확인합니다. 외부 앱 테스트 상태라면 본인 이메일을 테스트 사용자로 추가하세요. 데이터 액세스에서 이 앱이 쓰는 범위는 `https://www.googleapis.com/auth/calendar.events`입니다.
-3. [클라이언트](https://console.cloud.google.com/auth/clients)에서 **클라이언트 만들기 → 데스크톱 앱**을 선택하고 이름을 입력한 후 JSON을 다운로드하세요. 웹 애플리케이션용 JSON은 사용할 수 없습니다. [공식 설정 절차](https://developers.google.com/workspace/calendar/api/quickstart/python)
-4. 위젯의 **인증 파일 불러오기**에서 그 파일을 선택하거나 ID와 클라이언트 보안 비밀번호를 직접 입력합니다. **Google 계정으로 로그인**을 누르고 시스템 브라우저에서 본인 계정과 요청 권한을 확인하세요. 로그인은 3분 안에 끝내야 합니다. 브라우저에 완료 안내가 나오면 창을 닫습니다.
-5. 외부 앱이 테스트 상태이면 캘린더 권한의 갱신 토큰이 [7일 후 만료될 수 있습니다](https://developers.google.com/identity/protocols/oauth2#expiration). 본인이 관리하는 프로젝트에 적합하다면 **대상 → 앱 게시(Publish app)**로 프로덕션 상태를 선택한 뒤 재로그인하세요. 변경하면 프로젝트의 사용 대상이 넓어지며 경우에 따라 검증이 필요합니다. [Google 게시 상태 안내](https://support.google.com/cloud/answer/15549945). 확인되지 않은 앱 경고가 뜨면 본인이 만든 클라이언트인지와 권한을 먼저 확인하세요. 본인 프로젝트인 경우에만 화면에 표시된 고급 옵션에서 계속할 수 있습니다. 조직 정책이 차단한다면 관리자에게 문의하세요.
+1. 인증 파일이 이미 등록된 PC에서는 바로 **Google로 로그인**을 누르세요. 알림 영역의 달력 아이콘을 우클릭해 **Google 로그인 / 계정**을 선택할 수도 있습니다.
+2. 3분 이내에 시스템 브라우저에서 Google 계정을 선택하고 [일정 조회 및 변경 권한](https://developers.google.com/workspace/calendar/api/auth?hl=ko)을 확인하세요. 승인하면 기본 캘린더의 일정을 읽고, 추가·수정·삭제할 수 있습니다. 시간이 지나면 위젯에서 **다시 로그인**을 누르세요.
+3. 처음 설정하거나 인증을 초기화한 경우에만 Google Cloud의 **데스크톱 앱** 인증 JSON을 준비해 **인증 파일 불러오기**를 누르세요. OAuth 클라이언트 입력란에 Google 계정 이메일이나 비밀번호를 넣지 마세요. 401 오류가 지속되면 **인증 설정 → 인증 초기화**를 통해 다시 등록할 수 있습니다. 초기화하면 기존 로그인과 일정 캐시도 삭제됩니다.
+
+본인 계정만 연결하려면 [Google 개인 모드](https://console.cloud.google.com/auth/overview/personal)에서 데스크톱 앱으로 등록하고 같은 프로젝트에서 [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)를 사용 설정하세요. 개인 모드는 만든 계정만 로그인할 수 있고 다른 모드로 바꿀 수 없습니다. 외부 앱 테스트의 7일 만료 규칙이 적용되지 않습니다. [Google의 모드별 안내](https://support.google.com/cloud/answer/15544987?hl=en)
 
 ## 일정을 쓰고 보관하는 방식
 

@@ -10,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   cache: vi.fn(),
   edit: vi.fn(),
   auth: vi.fn(),
+  login: vi.fn(),
   prefs: vi.fn(),
   remove: vi.fn(),
 }))
@@ -53,7 +54,7 @@ beforeEach(async () => {
 async function openDay() {
   await import('../src/main')
   await tick()
-  get('[title="' + date + '"]').click()
+  get('[data-date="' + date + '"]').click()
 }
 async function edit() {
   await openDay()
@@ -129,4 +130,41 @@ it('routes invalid client credentials to the configuration dialog', async () => 
   await tick()
   get('#action').click()
   expect(get('dialog[open] #forget')).toBeTruthy()
+})
+it('keeps lunar dates and holidays visible when signed out, including spillover days', async () => {
+  bridge.auth.mockResolvedValue({ status: 'signed_out' })
+  await import('../src/main')
+  await tick()
+  const { MonthView } = await import('../src/ui/monthView')
+  const view = new MonthView(vi.fn(), vi.fn())
+  view.render(2026, 12, [])
+  expect(get('[data-date="2026-12-25"] .holiday-name')?.textContent).toBe(
+    '성탄절',
+  )
+  expect(get('[data-date="2027-01-01"]')?.title).toContain('신정')
+  expect(get('[data-date="2026-12-25"]')?.getAttribute('aria-label')).toContain(
+    '음력',
+  )
+  expect(get('.bar')).toBeFalsy()
+  expect(get('#action').textContent).toBe('Google로 로그인')
+})
+it('starts login from the tray even if a previous attempt timed out', async () => {
+  bridge.auth.mockResolvedValue({ status: 'signed_out' })
+  bridge.login.mockRejectedValue({
+    kind: 'api_error',
+    message: '로그인 시간이 지났습니다.',
+  })
+  const { on } = await import('../src/api/bridge')
+  await import('../src/main')
+  await tick()
+  const login = vi
+    .mocked(on)
+    .mock.calls.find(([event]) => event === 'login')?.[1]
+  expect(login).toBeTypeOf('function')
+  login?.(undefined)
+  await tick()
+  expect(get('#action').textContent).toBe('다시 로그인')
+  get('#action').click()
+  await tick()
+  expect(bridge.login).toHaveBeenCalledTimes(2)
 })

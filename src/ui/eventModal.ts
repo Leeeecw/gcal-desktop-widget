@@ -1,3 +1,4 @@
+import { koreanDay } from '../calendar/korean'
 import { api } from '../api/bridge'
 import { SyncState, asError } from '../api/syncState'
 import {
@@ -47,7 +48,10 @@ export function dayList(
     caption.id = 'caption'
     caption.textContent =
       date.slice(5).replace('-', '월 ') + '일 · 일정 ' + current.length + '개'
-    dialog.append(caption)
+    const detail = document.createElement('p')
+    detail.className = 'date-detail'
+    detail.textContent = koreanDay(date).description
+    dialog.append(caption, detail)
     for (const event of current) {
       const row = document.createElement('button')
       row.className = 'entry'
@@ -104,7 +108,16 @@ export function editor(sync: SyncState, date: string, event?: CalendarEvent) {
   }
   field('allDay').onchange = toggle
   toggle()
+  const detail = document.createElement('p')
+  detail.className = 'date-detail'
+  form.querySelector('.row')!.after(detail)
+  const showDate = () => {
+    const start = field('startDate').value
+    detail.textContent = start ? koreanDay(start).description : ''
+  }
+  showDate()
   field('startDate').onchange = () => {
+    showDate()
     if (!event && field('endDate').value < field('startDate').value)
       field('endDate').value = field('startDate').value
   }
