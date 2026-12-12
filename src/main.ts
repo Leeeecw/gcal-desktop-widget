@@ -4,7 +4,13 @@ import { SyncState, bannerFor, asError } from './api/syncState'
 import type { AuthState, CalendarEvent } from './types/calendar'
 import { formatLocalDate, two, shiftMonth } from './calendar/grid'
 import { byId, MonthView } from './ui/monthView'
-import { dismiss, dayList, editor } from './ui/eventModal'
+import {
+  dismiss,
+  dayList,
+  editor,
+  refreshDialog,
+  dialog,
+} from './ui/eventModal'
 import { setupModal } from './ui/setupModal'
 import { bindResize } from './ui/resize'
 
@@ -29,6 +35,7 @@ const sync = new SyncState(api, render, () => {
 const banner = document.querySelector('aside')!
 const action = byId('action')
 function render() {
+  refreshDialog()
   const signed = !!sync.auth.sessionId
   monthView.render(selected.year, selected.month, sync.events)
   byId('refresh').classList.toggle('spin', sync.loading)
@@ -54,7 +61,8 @@ function render() {
     text = hint.text
     label = hint.actionLabel
     if (sync.issue?.kind === 'auth_expired') handler = connect
-    else if (signed) handler = refresh
+    else if (signed && sync.issue?.kind !== 'invalid_credentials')
+      handler = refresh
   } else if (started && !signed) {
     text = 'Google 캘린더를 연결해 일정을 확인하세요.'
     label = sync.auth.status === 'needs_credentials' ? '연결하기' : '로그인'
@@ -93,7 +101,7 @@ function openDate(date: string, events: CalendarEvent[]) {
 }
 function apply(auth: AuthState) {
   pending = false
-  notice = ''
+  notice = auth.status === 'expired' ? (auth.message ?? '') : ''
   started = true
   sync.setAuth(auth)
   if (auth.status === 'signed_in' && auth.sessionId) {
@@ -102,7 +110,7 @@ function apply(auth: AuthState) {
   }
 }
 function showSetup() {
-  if (!native || pending) return
+  if (!native || pending || dialog.dataset.saving) return
   setupModal(sync.auth, {
     connect,
     leave,

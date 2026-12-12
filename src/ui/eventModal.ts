@@ -7,16 +7,22 @@ import {
   buildEventPatch,
 } from '../calendar/eventForm'
 import type { CalendarEvent, EventInput } from '../types/calendar'
-import { byId, titleFor } from './monthView'
+import { byId, titleFor, eventsOn } from './monthView'
 
 export const dialog = document.querySelector('dialog')!
+let repaint: (() => void) | undefined
+export function refreshDialog() {
+  if (dialog.open) repaint?.()
+}
 export function dismiss() {
+  repaint = undefined
+  delete dialog.dataset.saving
   dialog.close()
   dialog.replaceChildren()
 }
 dialog.addEventListener('cancel', (e) => {
   e.preventDefault()
-  dismiss()
+  if (!dialog.dataset.saving) dismiss()
 })
 export function template(id: string) {
   dismiss()
@@ -34,29 +40,41 @@ export function dayList(
     return
   }
   dismiss()
-  const caption = document.createElement('h2')
-  caption.id = 'caption'
-  caption.textContent =
-    date.slice(5).replace('-', '월 ') + '일 · 일정 ' + events.length + '개'
-  dialog.append(caption)
-  for (const event of events) {
-    const row = document.createElement('button')
-    row.className = 'entry'
-    row.textContent = titleFor(event)
-    row.onclick = () => editor(sync, date, event)
-    dialog.append(row)
+  const paint = () => {
+    const current = eventsOn(sync.events, date)
+    dialog.replaceChildren()
+    const caption = document.createElement('h2')
+    caption.id = 'caption'
+    caption.textContent =
+      date.slice(5).replace('-', '월 ') + '일 · 일정 ' + current.length + '개'
+    dialog.append(caption)
+    for (const event of current) {
+      const row = document.createElement('button')
+      row.className = 'entry'
+      row.textContent = titleFor(event)
+      row.onclick = () => {
+        const latest = eventsOn(sync.events, date).find(
+          (e) => e.id === event.id,
+        )
+        if (latest) editor(sync, date, latest)
+        else paint()
+      }
+      dialog.append(row)
+    }
+    const foot = document.createElement('footer'),
+      close = document.createElement('button'),
+      add = document.createElement('button')
+    close.textContent = '닫기'
+    close.onclick = dismiss
+    add.textContent = '일정 추가'
+    add.className = 'primary'
+    add.disabled = sync.readOnly
+    add.onclick = () => editor(sync, date)
+    foot.append(close, add)
+    dialog.append(foot)
   }
-  const foot = document.createElement('footer'),
-    close = document.createElement('button'),
-    add = document.createElement('button')
-  close.textContent = '닫기'
-  close.onclick = dismiss
-  add.textContent = '일정 추가'
-  add.className = 'primary'
-  add.disabled = sync.readOnly
-  add.onclick = () => editor(sync, date)
-  foot.append(close, add)
-  dialog.append(foot)
+  repaint = paint
+  paint()
   dialog.showModal()
 }
 export function editor(sync: SyncState, date: string, event?: CalendarEvent) {
@@ -109,17 +127,45 @@ export function editor(sync: SyncState, date: string, event?: CalendarEvent) {
   }
   let busy = false,
     confirm = false
+  const retry = document.createElement('button')
+  retry.type = 'button'
+  retry.textContent = '다시 동기화'
+  retry.onclick = () => void sync.load(sync.month)
+  info.after(retry)
+  const cancel = byId('cancel')
+  function controls() {
+    if (!form.isConnected) return
+    const blocked = busy || readOnly || sync.readOnly
+    for (const key of Object.keys(original) as (keyof EventInput)[])
+      field(key).disabled = blocked
+    remove.disabled = save.disabled = blocked
+    cancel.disabled = busy
+    if (busy) dialog.dataset.saving = 'true'
+    else delete dialog.dataset.saving
+    retry.hidden = readOnly || busy || !sync.readOnly
+    retry.disabled = sync.loading
+    if (!busy && !readOnly && sync.readOnly) {
+      info.textContent =
+        '연결을 확인한 다음 다시 동기화하세요. 입력한 내용은 유지됩니다.'
+      info.dataset.connection = 'true'
+    } else if (!sync.readOnly && info.dataset.connection) {
+      info.textContent = ''
+      delete info.dataset.connection
+    }
+  }
+  repaint = controls
+  controls()
   async function submit(send: () => Promise<unknown>) {
-    if (busy || readOnly || sync.auth.sessionId !== id) return
+    if (busy || readOnly || sync.readOnly || sync.auth.sessionId !== id) return
     busy = true
-    remove.disabled = save.disabled = true
+    controls()
     try {
       if ((await sync.write(send)) && form.isConnected) dismiss()
     } catch (e) {
       if (form.isConnected) info.textContent = asError(e).message
     } finally {
       busy = false
-      remove.disabled = save.disabled = false
+      controls()
     }
   }
   remove.onclick = () => {

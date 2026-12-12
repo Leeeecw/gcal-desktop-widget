@@ -96,7 +96,11 @@ it('allows only matching offline events, scrubs UI on retirement and ignores A a
 })
 it('coalesces timers and refreshes the current month after save', async () => {
   const { sync, reads } = setup()
-  const first = sync.load(dec)
+  const initial = sync.load(dec)
+  reads[0].finish(old)
+  await initial
+  reads.shift()
+  const first = sync.load(dec, 'timer')
   await sync.load(dec, 'timer')
   expect(reads.length).toBe(1)
   const op = deferred()

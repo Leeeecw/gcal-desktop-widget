@@ -142,7 +142,7 @@ export class SyncState {
   async write(send: (sessionId: string) => Promise<unknown>) {
     const id = this.auth.sessionId,
       version = this.version
-    if (!id) return false
+    if (!id || this.readOnly) return false
     this.view = null
     this.loading = false
     try {
@@ -156,6 +156,7 @@ export class SyncState {
       }
       if (err.kind === 'offline' || err.kind === 'rate_limited') {
         this.issue = err
+        this.readOnly = true
         this.changed()
       }
       throw err
