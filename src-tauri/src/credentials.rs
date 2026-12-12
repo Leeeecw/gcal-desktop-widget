@@ -163,6 +163,7 @@ impl Entries for KeyringSecretStore {
 pub struct InMemorySecretStore {
     data: Mutex<std::collections::HashMap<String, Vec<u8>>>,
     fail: Mutex<Option<&'static str>>,
+    pub refuse_delete: std::sync::atomic::AtomicBool,
 }
 #[cfg(test)]
 impl Entries for InMemorySecretStore {
@@ -177,6 +178,9 @@ impl Entries for InMemorySecretStore {
             }
             data.insert(key.into(), v.to_vec());
         } else {
+            if self.refuse_delete.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(STORAGE.into());
+            }
             data.remove(key);
         }
         Ok(())

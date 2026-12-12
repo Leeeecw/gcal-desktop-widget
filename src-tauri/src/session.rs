@@ -259,6 +259,42 @@ pub fn test_login(expiry: i64) -> (tempfile::TempDir, ActiveGrant) {
 mod tests {
     use super::*;
     #[test]
+    fn failed_removal_cannot_restore_retired_login_after_restart() {
+        use std::sync::atomic::Ordering;
+        for reason in [AuthStatus::SignedOut, AuthStatus::Expired] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(InMemorySecretStore::default());
+            store.save_client_credentials(&OAuthClientCredentials {
+                client_id: "fake".into(), client_secret: "fake".into(),
+            }).unwrap();
+            store.save_tokens(&OAuthTokens {
+                access_token: "fake".into(), refresh_token: None,
+                session_id: "retired".into(), expires_at_epoch: 12,
+            }).unwrap();
+            let start = || Session::new(store.clone(), dir.path().into(), |_, _| {});
+            let app = start();
+            store.refuse_delete.store(true, Ordering::SeqCst);
+            assert!(app.retire(reason.clone(), false).is_err());
+            assert!(store.load_tokens().unwrap().is_some());
+            drop(app);
+            let blocked = start().status();
+            assert_eq!(blocked.status, reason);
+            assert!(blocked.session_id.is_none());
+            assert!(blocked.message.is_some());
+            store.refuse_delete.store(false, Ordering::SeqCst);
+            let recovered = start();
+            assert_eq!(recovered.status().status, reason);
+            assert!(store.load_tokens().unwrap().is_none());
+            assert!(store.load_client_credentials().unwrap().is_some());
+            let n = recovered.retire(AuthStatus::SignedOut, false).unwrap();
+            recovered.activate(n, &OAuthTokens {
+                access_token: "new".into(), refresh_token: None,
+                session_id: "new".into(), expires_at_epoch: 123,
+            }).unwrap();
+            assert_eq!(start().status().session_id.as_deref(), Some("new"));
+        }
+    }
+    #[test]
     fn stale_views_and_retired_logins_never_commit() {
         let (d, g) = test_login(0);
         let c = &g.core;
