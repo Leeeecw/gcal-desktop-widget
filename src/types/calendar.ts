@@ -1,5 +1,14 @@
-export type AuthStatus='needs_credentials'|'signed_out'|'signed_in'|'expired'
-export type AppErrorKind='auth_expired'|'offline'|'rate_limited'|'invalid_credentials'|'api_error'
+export type AuthStatus =
+  | 'needs_credentials'
+  | 'signed_out'
+  | 'signed_in'
+  | 'expired'
+export type AppErrorKind =
+  | 'auth_expired'
+  | 'offline'
+  | 'rate_limited'
+  | 'invalid_credentials'
+  | 'api_error'
 
 export interface CalendarEvent {
   id: string
@@ -63,4 +72,3 @@ export interface ApiErrorPayload {
   kind: AppErrorKind
   message: string
 }
-

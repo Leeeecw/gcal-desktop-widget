@@ -1,10 +1,5 @@
 {
-  "statuses": [
-    "needs_credentials",
-    "signed_out",
-    "signed_in",
-    "expired"
-  ],
+  "statuses": ["needs_credentials", "signed_out", "signed_in", "expired"],
   "errors": [
     "auth_expired",
     "offline",

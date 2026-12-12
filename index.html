@@ -1,1 +1,148 @@
-<!doctype html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>월간 캘린더</title></head><body><main id="app"></main><script type="module" src="/src/main.ts"></script></body></html>
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>월간 캘린더</title>
+  </head>
+  <body class="locked">
+    <main id="app">
+      <header>
+        <button id="prev" title="이전 달" aria-label="이전 달">
+          <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg>
+        </button>
+        <h1 aria-live="polite"></h1>
+        <button id="next" title="다음 달" aria-label="다음 달">
+          <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+        <span id="grip"></span>
+        <button id="today">오늘</button>
+        <button id="refresh" title="새로고침" aria-label="새로고침">
+          <svg viewBox="0 0 24 24">
+            <path d="M20 5v6h-6m6 0a8 8 0 1 0-2 6" />
+          </svg>
+        </button>
+        <button id="lock" title="위치 잠금" disabled aria-label="위치 잠금">
+          <svg viewBox="0 0 24 24">
+            <rect x="5" y="10" width="14" height="11" rx="3" />
+            <path d="M8 10V7a4 4 0 0 1 8 0" class="open" />
+            <path d="M8 10V7a4 4 0 1 1 8 0v3" class="closed" />
+            <path d="M12 14v3" />
+          </svg>
+        </button>
+        <button id="account" title="계정 설정" aria-label="계정 설정">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="9" r="3" />
+            <path d="M6 18q6-8 12 0" />
+          </svg>
+        </button>
+        <button
+          id="add"
+          class="primary"
+          title="일정 추가"
+          aria-label="일정 추가"
+        >
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+        </button>
+      </header>
+      <aside role="status" hidden>
+        <span></span><button id="action"></button>
+      </aside>
+      <div id="weekdays">
+        <b>일</b><b>월</b><b>화</b><b>수</b><b>목</b><b>금</b><b>토</b>
+      </div>
+      <div id="grid"></div>
+    </main>
+    <dialog aria-labelledby="caption"></dialog>
+    <template id="setup">
+      <div class="identity">
+        <img src="/src-tauri/icons/icon.png" width="44" height="44" alt="" />
+        <div>
+          <h2 id="caption">Google 캘린더 연결</h2>
+          <p>기본 캘린더의 일정을 이 창에서 관리하세요.</p>
+        </div>
+      </div>
+      <div class="client">
+        <button id="pick">인증 파일 불러오기</button>
+        <p>
+          Google Cloud에서 받은 데스크톱 앱용 client_secret.json을 선택하세요.
+        </p>
+        <details>
+          <summary>클라이언트 정보 직접 입력</summary>
+          <form autocomplete="off">
+            <label
+              >클라이언트 ID<input
+                id="client"
+                required
+                autocomplete="off"
+                spellcheck="false"
+            /></label>
+            <label
+              >클라이언트 보안 비밀번호<input
+                id="secret"
+                type="password"
+                required
+                autocomplete="new-password"
+            /></label>
+            <button type="submit">인증 정보 저장</button>
+          </form>
+        </details>
+      </div>
+      <p id="info" role="status"></p>
+      <footer>
+        <button class="danger" id="forget">인증 초기화</button><span></span
+        ><button id="cancel">닫기</button
+        ><button id="login" class="primary">Google 계정으로 로그인</button>
+      </footer>
+    </template>
+    <template id="editor">
+      <form autocomplete="off">
+        <div class="row">
+          <h2 id="caption">새 일정</h2>
+          <label class="check"
+            ><input type="checkbox" name="allDay" />종일</label
+          >
+        </div>
+        <input
+          name="title"
+          aria-label="일정 제목"
+          placeholder="일정 제목"
+          maxlength="1024"
+          autofocus
+        />
+        <div class="pair">
+          <label>시작일<input type="date" name="startDate" /></label>
+          <label>종료일<input type="date" name="endDate" /></label>
+        </div>
+        <div class="pair" id="times">
+          <label
+            >시작 시간<input name="startTime" placeholder="09:00:00"
+          /></label>
+          <label
+            >종료 시간<input name="endTime" placeholder="10:00:00"
+          /></label>
+        </div>
+        <label
+          >메모<textarea
+            name="memo"
+            rows="3"
+            placeholder="메모를 입력하세요"
+          ></textarea>
+        </label>
+        <div id="repeat" hidden>
+          반복 일정의 이 날짜만 수정됩니다.<button type="button" id="series">
+            Google 캘린더에서 전체 수정
+          </button>
+        </div>
+        <p id="info" role="alert"></p>
+        <footer>
+          <button type="button" class="danger" id="delete">삭제</button
+          ><span></span><button id="cancel" type="button">취소</button
+          ><button type="submit" id="save" class="primary">저장</button>
+        </footer>
+      </form>
+    </template>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

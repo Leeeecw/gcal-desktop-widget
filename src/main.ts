@@ -1,1 +1,212 @@
-document.querySelector('main')!.textContent='캘린더'
+import './styles.css'
+import { native, api, on } from './api/bridge'
+import { SyncState, bannerFor, asError } from './api/syncState'
+import type { AuthState, CalendarEvent } from './types/calendar'
+import { formatLocalDate, two, shiftMonth } from './calendar/grid'
+import { byId, MonthView } from './ui/monthView'
+import { dismiss, dayList, editor } from './ui/eventModal'
+import { setupModal } from './ui/setupModal'
+import { bindResize } from './ui/resize'
+
+const today = () => formatLocalDate(new Date())
+const thisMonth = () => ({
+  year: new Date().getFullYear(),
+  month: new Date().getMonth() + 1,
+})
+let selected = thisMonth()
+const monthKey = () => selected.year + '-' + two(selected.month)
+let locked = true,
+  started = false,
+  authOp = 0,
+  pending = false,
+  notice = '',
+  timer: number | undefined
+const monthView = new MonthView(openDate, (e) => editor(sync, e.startDate, e))
+const sync = new SyncState(api, render, () => {
+  dismiss()
+  clearInterval(timer)
+})
+const banner = document.querySelector('aside')!
+const action = byId('action')
+function render() {
+  const signed = !!sync.auth.sessionId
+  monthView.render(selected.year, selected.month, sync.events)
+  byId('refresh').classList.toggle('spin', sync.loading)
+  byId('add').disabled = signed && sync.readOnly
+  const hint = sync.issue ? bannerFor(sync.issue) : null
+  let text = '',
+    label = '',
+    handler: () => void = showSetup
+  if (!native) {
+    text = '브라우저 미리보기 · Windows 앱에서 로그인할 수 있습니다.'
+  } else if (pending) {
+    text = '브라우저에서 Google 로그인을 완료해 주세요.'
+    label = '취소'
+    handler = () => leave(false, false)
+  } else if (notice) {
+    text = notice
+    label = '닫기'
+    handler = () => {
+      notice = ''
+      render()
+    }
+  } else if (hint) {
+    text = hint.text
+    label = hint.actionLabel
+    if (sync.issue?.kind === 'auth_expired') handler = connect
+    else if (signed) handler = refresh
+  } else if (started && !signed) {
+    text = 'Google 캘린더를 연결해 일정을 확인하세요.'
+    label = sync.auth.status === 'needs_credentials' ? '연결하기' : '로그인'
+    if (sync.auth.status === 'signed_out') handler = connect
+  }
+  banner.hidden = !text
+  const span = banner.querySelector('span')!
+  span.textContent = text
+  span.title = text
+  action.hidden = !label
+  action.textContent = label
+  action.onclick = handler
+}
+function load(reason: 'timer' | 'normal' = 'normal') {
+  if (sync.auth.sessionId) void sync.load(monthKey(), reason)
+  else render()
+}
+function refresh() {
+  if (sync.auth.sessionId) {
+    notice = ''
+    load()
+  } else showSetup()
+}
+function select(delta: number) {
+  selected = delta
+    ? shiftMonth(selected.year, selected.month, delta)
+    : thisMonth()
+  load()
+}
+function openDate(date: string, events: CalendarEvent[]) {
+  if (!sync.auth.sessionId) {
+    showSetup()
+    return
+  }
+  dayList(sync, date, events)
+}
+function apply(auth: AuthState) {
+  pending = false
+  notice = ''
+  started = true
+  sync.setAuth(auth)
+  if (auth.status === 'signed_in' && auth.sessionId) {
+    load()
+    timer = window.setInterval(() => load('timer'), 300000)
+  }
+}
+function showSetup() {
+  if (!native || pending) return
+  setupModal(sync.auth, {
+    connect,
+    leave,
+    accepted: (a) => {
+      authOp++
+      apply(a)
+      showSetup()
+    },
+  })
+}
+async function leave(reset: boolean, reopen = true) {
+  const op = ++authOp
+  apply({ status: reset ? 'needs_credentials' : 'signed_out' })
+  try {
+    const a = await api.logout(reset)
+    if (op !== authOp) return
+    apply(a)
+    if (reopen) showSetup()
+  } catch (e) {
+    if (op === authOp) {
+      notice = asError(e).message
+      render()
+    }
+  }
+}
+async function connect() {
+  if (pending || !native) return
+  const op = ++authOp
+  apply({ status: 'signed_out' })
+  pending = true
+  render()
+  try {
+    const a = await api.login()
+    if (op === authOp) apply(a)
+  } catch (e) {
+    if (op === authOp) {
+      pending = false
+      notice = asError(e).message
+      render()
+    }
+  }
+}
+function lockState(value: boolean) {
+  locked = value
+  document.body.classList.toggle('locked', locked)
+  const lock = byId('lock')
+  lock.disabled = false
+  lock.title = locked ? '위치 잠금 해제' : '위치 잠금'
+  lock.setAttribute('aria-pressed', String(locked))
+  for (const el of document.querySelectorAll('header, h1, #grip'))
+    el.toggleAttribute('data-tauri-drag-region', !locked)
+}
+function warn(text: string) {
+  notice = text
+  render()
+}
+async function boot() {
+  render()
+  if (!native) return
+  await Promise.all([
+    on('refresh', refresh),
+    on<boolean>('lock-changed', lockState),
+    on('open-setup', showSetup),
+    on<string>('warning', warn),
+    on<{ retiredId: string; auth: AuthState }>(
+      'auth-changed',
+      ({ retiredId, auth }) => {
+        if (sync.auth.sessionId === retiredId) {
+          authOp++
+          apply(auth)
+        }
+      },
+    ),
+  ])
+  const op = authOp
+  const [prefs, auth] = await Promise.all([api.prefs(), api.auth()])
+  lockState(prefs.locked)
+  if (op !== authOp) return
+  apply(auth)
+  if (auth.status === 'needs_credentials') showSetup()
+}
+byId('lock').onclick = async () => {
+  try {
+    lockState((await api.lock(!locked)).locked)
+  } catch (e) {
+    warn(asError(e).message)
+  }
+}
+byId('account').onclick = showSetup
+byId('prev').onclick = () => select(-1)
+byId('next').onclick = () => select(1)
+byId('today').onclick = () => select(0)
+byId('refresh').onclick = refresh
+byId('add').onclick = () => {
+  if (!sync.auth.sessionId) {
+    showSetup()
+    return
+  }
+  editor(sync, today().startsWith(monthKey()) ? today() : monthKey() + '-01')
+}
+bindResize(
+  () => locked,
+  () => warn('창 크기를 변경할 수 없습니다.'),
+)
+void boot().catch(() =>
+  warn('창 초기화에 실패했습니다. 트레이에서 복구해 주세요.'),
+)
