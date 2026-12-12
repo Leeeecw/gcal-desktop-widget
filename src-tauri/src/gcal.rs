@@ -1,3 +1,130 @@
+use crate::{models::*,oauth,session::ActiveGrant};
+use chrono::{Local,NaiveDate,NaiveTime,DateTime};
+use reqwest::{Client,Method,Url};
+use serde_json::{json,Value};
+use std::collections::HashSet;
+
+pub type GoogleEventRaw=Value;
+pub fn google_event_to_model(raw:GoogleEventRaw)->Option<CalendarEvent>{convert(raw,&Local)}
+fn convert<T:TimeZone>(r:Value,z:&T)->Option<CalendarEvent>{
+ if r["status"]=="cancelled"{return None}
+ let text=|k:&str|r[k].as_str().map(String::from);
+ let all_day=r["start"]["date"].is_string();
+ let (start_date,end_date,start_time,end_time)=if all_day{
+  let start=r["start"]["date"].as_str()?.parse::<NaiveDate>().ok()?;
+  let end=r["end"]["date"].as_str()?.parse::<NaiveDate>().ok()?;
+  (start.to_string(),end.pred_opt()?.max(start).to_string(),None,None)
+ }else{
+  let local=|k:&str|DateTime::parse_from_rfc3339(r[k]["dateTime"].as_str()?).ok().map(|t|t.with_timezone(z));
+  let (a,b)=(local("start")?,local("end")?);
+  (a.date_naive().to_string(),b.date_naive().to_string(),Some(a.time().format("%H:%M:%S%.f").to_string()),Some(b.time().format("%H:%M:%S%.f").to_string()))
+ };
+ Some(CalendarEvent{id:text("id")?,title:text("summary").unwrap_or_default(),memo:text("description").unwrap_or_default(),all_day,start_date,end_date,start_time,end_time,color_id:text("colorId"),is_recurring_instance:r["recurringEventId"].is_string(),html_link:text("htmlLink")})
+}
+use chrono::{LocalResult, NaiveDateTime, SecondsFormat, TimeZone};
+
+fn encode_local<Tz: TimeZone>(zone: &Tz, wall: NaiveDateTime) -> Result<String, &'static str> {
+    match zone.from_local_datetime(&wall) {
+        LocalResult::Single(dt) => Ok(dt.to_rfc3339_opts(SecondsFormat::AutoSi, false)),
+        LocalResult::None => Err("해당 지역에서 사용할 수 없는 시간입니다. 다른 시간을 선택해 주세요."),
+        LocalResult::Ambiguous(_, _) => Err("두 번 나타나는 시간입니다. 다른 시간을 선택해 주세요."),
+    }
+}
+fn boundary<T:TimeZone>(e:&EventEndpoint,end:bool,zone:&T)->ApiResult<Value>{
+ let error=||ApiErrorPayload::api("날짜와 시간을 확인해 주세요.");
+ let date=e.date.parse::<NaiveDate>().map_err(|_|error())?;
+ if let Some(s)=&e.time{
+  let t=NaiveTime::parse_from_str(s,"%H:%M:%S%.f").map_err(|_|error())?;
+  Ok(json!({"dateTime":encode_local(zone,date.and_time(t)).map_err(ApiErrorPayload::api)?}))
+ }else{
+  Ok(json!({"date":if end{date.succ_opt().ok_or_else(error)?}else{date}.to_string()}))
+ }
+}
+pub fn model_input_to_google_body(e:&EventInput)->ApiResult<Value>{
+ if !e.all_day && (e.start_time.is_none()||e.end_time.is_none()){return Err(ApiErrorPayload::api("시작과 종료 시간을 입력해 주세요."))}
+ model_patch_to_google_body(&EventPatch{title:Some(e.title.clone()),memo:Some(e.memo.clone()),
+  start:Some(EventEndpoint{date:e.start_date.clone(),time:if e.all_day{None}else{e.start_time.clone()}}),
+  end:Some(EventEndpoint{date:e.end_date.clone(),time:if e.all_day{None}else{e.end_time.clone()}})
+ })
+}
+pub fn model_patch_to_google_body(e:&EventPatch)->ApiResult<Value>{
+ let mut b=json!({});
+ if let Some(t)=&e.title{if t.trim().is_empty(){return Err(ApiErrorPayload::api("제목을 입력해 주세요."))} b["summary"]=json!(t)}
+ if let Some(m)=&e.memo{b["description"]=json!(m)}
+ if let Some(s)=&e.start{b["start"]=boundary(s,false,&Local)?}
+ if let Some(s)=&e.end{b["end"]=boundary(s,true,&Local)?}
+ Ok(b)
+}
+fn malformed()->ApiErrorPayload{ApiErrorPayload::api("Google 일정 응답을 읽지 못했습니다.")}
+#[derive(serde::Deserialize)]
+#[serde(rename_all="camelCase")]
+struct EventsPage{
+ #[serde(default)] items:Vec<GoogleEventRaw>,
+ next_page_token:Option<String>
+}
+pub struct GcalClient{http:Client,api_base:String,token_endpoint:String}
+impl GcalClient{
+ pub fn new(api_base:&str,token_endpoint:&str)->Self{
+  Self{http:oauth::client(),api_base:api_base.into(),token_endpoint:token_endpoint.into()}
+ }
+ fn url(&self,id:Option<&str>)->ApiResult<Url>{
+  let mut url=Url::parse(&format!("{}/calendars/primary/events",self.api_base)).map_err(|_|malformed())?;
+  if let Some(v)=id{
+    if matches!(v,""|"."|".."){return Err(malformed())}
+    url.path_segments_mut().map_err(|_|malformed())?.push(v);
+  }
+  Ok(url)
+ }
+ async fn request(&self,g:&ActiveGrant,method:Method,url:Url,body:Option<Value>)->ApiResult<Value>{
+  let mut token=oauth::ensure_valid_access_token(&self.http,g,&self.token_endpoint).await?;
+  for attempt in 0..=1{
+   g.current()?;
+   let mut req=self.http.request(method.clone(),url.clone()).bearer_auth(&token);
+   if let Some(b)=&body{req=req.json(b)}
+   let res=req.send().await.map_err(|_|ApiErrorPayload::offline())?;
+   g.current()?;
+   let status=res.status();
+   if status.as_u16()==401{
+     if attempt==1 {g.expire_if_current(&token)?;return Err(ApiErrorPayload::expired())}
+     token=oauth::access(&self.http,g,&self.token_endpoint,Some(&token)).await?;
+     continue
+   }
+   if !status.is_success(){return Err(oauth::response_error(status.as_u16(),&res.json().await.unwrap_or(Value::Null)))}
+   if method==Method::DELETE{return Ok(Value::Null)}
+   return res.json().await.map_err(|_|malformed())
+  }
+  Err(malformed())
+ }
+ pub async fn list_events(&self,g:&ActiveGrant,time_min:&str,time_max:&str)->ApiResult<Vec<CalendarEvent>>{
+  let mut out=vec![];
+  let mut seen=HashSet::new();
+  let mut page=None::<String>;
+  loop{
+    let mut url=self.url(None)?;
+    url.query_pairs_mut().extend_pairs([("singleEvents","true"),("orderBy","startTime"),("maxResults","2500"),("timeMin",time_min),("timeMax",time_max)]);
+    if let Some(token)=&page{url.query_pairs_mut().append_pair("pageToken",token);}
+    let value=self.request(g,Method::GET,url,None).await?;
+    let data:EventsPage=serde_json::from_value(value).map_err(|_|malformed())?;
+    for item in data.items{
+      if item["status"]!="cancelled"{out.push(google_event_to_model(item).ok_or_else(malformed)?)}
+    }
+    match data.next_page_token.filter(|s|!s.is_empty()){
+     Some(v) if seen.insert(v.clone())=>page=Some(v),
+     Some(_)=>return Err(malformed()),
+     None=>return Ok(out)
+    }
+  }
+ }
+ pub async fn create_event(&self,g:&ActiveGrant,e:&EventInput)->ApiResult<CalendarEvent>{
+  google_event_to_model(self.request(g,Method::POST,self.url(None)?,Some(model_input_to_google_body(e)?)).await?).ok_or_else(malformed)
+ }
+ pub async fn update_event(&self,g:&ActiveGrant,id:&str,e:&EventPatch)->ApiResult<CalendarEvent>{
+  google_event_to_model(self.request(g,Method::PATCH,self.url(Some(id))?,Some(model_patch_to_google_body(e)?)).await?).ok_or_else(malformed)
+ }
+ pub async fn delete_event(&self,g:&ActiveGrant,id:&str)->ApiResult<()>{
+  self.request(g,Method::DELETE,self.url(Some(id))?,None).await.map(|_|())
+ }
+}
 #[cfg(test)]
 mod tests {
  use super::*;

@@ -1,3 +1,104 @@
+use crate::{credentials::*,models::*,session::ActiveGrant};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD,Engine};
+use chrono::Utc;
+use rand::{rngs::OsRng,RngCore};
+use reqwest::Client;
+use sha2::{Sha256,Digest};
+use std::time::Duration;
+use tokio::{io::{AsyncBufReadExt, AsyncWriteExt,BufReader},net::TcpListener,time::timeout};
+use url::Url;
+
+pub const TOKEN_URL:&str="https://oauth2.googleapis.com/token";
+pub fn client()->Client{
+ Client::builder().timeout(Duration::from_secs(25)).redirect(reqwest::redirect::Policy::none()).build().expect("HTTP 초기화 오류")
+}
+pub struct PkcePair{pub verifier:String,pub challenge:String}
+fn random()->String{let mut bytes=[0u8;32]; OsRng.fill_bytes(&mut bytes);URL_SAFE_NO_PAD.encode(bytes)}
+pub fn generate_pkce()->PkcePair{
+ let verifier=random();
+ let challenge=URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+ PkcePair{verifier,challenge}
+}
+pub fn build_authorize_url(client_id:&str,redirect_uri:&str,state:&str,challenge:&str)->String{
+ let mut url=Url::parse("https://accounts.google.com/o/oauth2/v2/auth").unwrap();
+ url.query_pairs_mut().extend_pairs([
+  ("client_id",client_id),("redirect_uri",redirect_uri),("state",state),("response_type","code"),
+  ("code_challenge",challenge),("code_challenge_method","S256"),("access_type","offline"),
+  ("prompt","consent"),("scope","https://www.googleapis.com/auth/calendar.events")
+ ]);
+ url.into()
+}
+fn invalid()->ApiErrorPayload{ApiErrorPayload::new(AppErrorKind::InvalidCredentials,"데스크톱 앱 인증 정보를 확인해 주세요.")}
+pub fn response_error(status:u16,body:&serde_json::Value)->ApiErrorPayload{
+ let reason=body.pointer("/error/errors/0/reason").and_then(|v|v.as_str());
+ if status==429 || (status==403 && matches!(reason,Some("rateLimitExceeded"|"userRateLimitExceeded"))){
+   ApiErrorPayload::new(AppErrorKind::RateLimited,"요청 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.")
+ }else if status>=500 {ApiErrorPayload::api("Google 서비스가 일시적으로 응답하지 않습니다.")}
+ else{ApiErrorPayload::api(&format!("Google 요청에 실패했습니다. ({status})"))}
+}
+#[derive(serde::Deserialize)]
+struct Reply{access_token:String,refresh_token:Option<String>,expires_in:i64}
+async fn exchange(http:&Client,endpoint:&str,c:&OAuthClientCredentials,fields:&[(&str,&str)],old:Option<&OAuthTokens>)->ApiResult<OAuthTokens>{
+ let mut form=vec![("client_id",c.client_id.as_str()),("client_secret",c.client_secret.as_str())];
+ form.extend_from_slice(fields);
+ let res=http.post(endpoint).form(&form).send().await.map_err(|_|ApiErrorPayload::offline())?;
+ let status=res.status();
+ let value=res.json::<serde_json::Value>().await.map_err(|_|ApiErrorPayload::api("인증 응답을 확인할 수 없습니다."))?;
+ if !status.is_success(){
+  return Err(match value["error"].as_str(){
+    Some("invalid_grant") if old.is_some()=>ApiErrorPayload::expired(),
+    Some("invalid_client"|"invalid_grant")=>invalid(),
+    _=>response_error(status.as_u16(),&value)
+  })
+ }
+ let r:Reply=serde_json::from_value(value).map_err(|_|invalid())?;
+ if r.access_token.is_empty()||r.expires_in<=0{return Err(invalid())}
+ Ok(OAuthTokens{
+   access_token:r.access_token,
+   refresh_token:r.refresh_token.filter(|s|!s.trim().is_empty()).or_else(||old.and_then(|t|t.refresh_token.clone())),
+   session_id:old.map(|t|t.session_id.clone()).unwrap_or_else(||uuid::Uuid::new_v4().to_string()),
+   expires_at_epoch:Utc::now().timestamp().saturating_add(r.expires_in)
+ })
+}
+async fn callback(listener:TcpListener,state:&str)->ApiResult<String>{
+ use tokio::io::AsyncReadExt;
+ loop{
+   let (mut stream,_)=listener.accept().await.map_err(|_|ApiErrorPayload::offline())?;
+   let mut line=String::new();
+   let mut reader=BufReader::new((&mut stream).take(8192));
+   if !matches!(timeout(Duration::from_secs(3),reader.read_line(&mut line)).await,Ok(Ok(_))){continue}
+   let Some(target)=line.strip_prefix("GET /?").and_then(|s|s.split_whitespace().next()) else{continue};
+   let params:std::collections::HashMap<_,_>=url::form_urlencoded::parse(target.as_bytes()).into_owned().collect();
+   let valid=params.get("state").is_some_and(|s|s==state);
+   let code=params.get("code").filter(|s|valid&&!s.is_empty());
+   let msg=if code.is_some(){"인증 요청을 받았습니다. 이 창을 닫고 캘린더로 돌아가세요."}else{"로그인을 완료하지 못했습니다. 캘린더로 돌아가세요."};
+   let response=format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n<!doctype html><html lang=ko><title>월간 캘린더</title><p>{msg}</p></html>");
+   let _=stream.write_all(response.as_bytes()).await;
+   let _=stream.shutdown().await;
+   if valid{return code.cloned().ok_or_else(||ApiErrorPayload::api("로그인을 취소했습니다."))}
+ }
+}
+pub async fn run_loopback_login<F:FnOnce(&str)->Result<(),String>>(store:&dyn SecretStore,token_endpoint:&str,open_browser:F)->ApiResult<OAuthTokens>{
+ let c=store.load_client_credentials()?.ok_or_else(invalid)?;
+ let listener=TcpListener::bind("127.0.0.1:0").await.map_err(|_|ApiErrorPayload::api("로컬 인증 창을 시작할 수 없습니다."))?;
+ let redirect=format!("http://{}/",listener.local_addr().map_err(|_|ApiErrorPayload::offline())?);
+ let pkce=generate_pkce();
+ let state=random();
+ open_browser(&build_authorize_url(&c.client_id,&redirect,&state,&pkce.challenge))?;
+ let code=timeout(Duration::from_secs(180),callback(listener,&state)).await.map_err(|_|ApiErrorPayload::api("로그인 시간이 지났습니다. 다시 시도해 주세요."))??;
+ exchange(&client(),token_endpoint,&c,&[("grant_type","authorization_code"),("code",&code),("code_verifier",&pkce.verifier),("redirect_uri",&redirect)],None).await
+}
+pub async fn ensure_valid_access_token(http:&Client,g:&ActiveGrant,endpoint:&str)->ApiResult<String>{
+ access(http,g,endpoint,None).await
+}
+pub async fn access(http:&Client,g:&ActiveGrant,endpoint:&str,rejected:Option<&str>)->ApiResult<String>{
+ let _serial=g.refresh.lock().await;
+ let (t,c)=g.snapshot()?;
+ if rejected.map_or(t.expires_at_epoch>Utc::now().timestamp()+60,|v|v!=t.access_token){return Ok(t.access_token)}
+ let Some(refresh)=&t.refresh_token else{return g.finish_refresh(Err(ApiErrorPayload::expired()))};
+ let result=exchange(http,endpoint,&c,&[("grant_type","refresh_token"),("refresh_token",refresh)],Some(&t)).await;
+ g.finish_refresh(result)
+}
 #[cfg(test)]
 mod tests {
  use super::*;
