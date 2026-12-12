@@ -1,10 +1,21 @@
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AuthStatus { NeedsCredentials, SignedOut, SignedIn, Expired }
+pub enum AuthStatus {
+    NeedsCredentials,
+    SignedOut,
+    SignedIn,
+    Expired,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AppErrorKind { AuthExpired, Offline, RateLimited, InvalidCredentials, ApiError }
+pub enum AppErrorKind {
+    AuthExpired,
+    Offline,
+    RateLimited,
+    InvalidCredentials,
+    ApiError,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -103,29 +114,63 @@ pub struct ApiErrorPayload {
 pub type ApiResult<T> = Result<T, ApiErrorPayload>;
 impl ApiErrorPayload {
     pub fn new(kind: AppErrorKind, message: &str) -> Self {
-        Self{kind,message:message.into()}
+        Self {
+            kind,
+            message: message.into(),
+        }
     }
-    pub fn api(msg:&str)->Self {Self::new(AppErrorKind::ApiError,msg)}
-    pub fn stale()->Self {Self::api("이미 지난 요청입니다.")}
-    pub fn offline()->Self {Self::new(AppErrorKind::Offline,"연결을 확인해 주세요.")}
-    pub fn expired()->Self {Self::new(AppErrorKind::AuthExpired,"다시 로그인해 주세요.")}
+    pub fn api(msg: &str) -> Self {
+        Self::new(AppErrorKind::ApiError, msg)
+    }
+    pub fn stale() -> Self {
+        Self::api("이미 지난 요청입니다.")
+    }
+    pub fn offline() -> Self {
+        Self::new(AppErrorKind::Offline, "연결을 확인해 주세요.")
+    }
+    pub fn expired() -> Self {
+        Self::new(AppErrorKind::AuthExpired, "다시 로그인해 주세요.")
+    }
 }
 impl From<String> for ApiErrorPayload {
-    fn from(msg:String)->Self {Self::api(&msg)}
+    fn from(msg: String) -> Self {
+        Self::api(&msg)
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json,Value,from_value};
+    use serde_json::{from_value, json, Value};
     #[test]
-    fn shared_contract(){
-        use AuthStatus::*;
+    fn shared_contract() {
         use AppErrorKind::*;
-        let f:Value=serde_json::from_str(include_str!("../../tests/fixtures/ipc.json")).unwrap();
-        assert_eq!(json!([NeedsCredentials,SignedOut,SignedIn,Expired]),f["statuses"]);
-        assert_eq!(json!([AuthExpired,Offline,RateLimited,InvalidCredentials,ApiError]),f["errors"]);
-        assert_eq!(json!(from_value::<AuthState>(f["authState"].clone()).unwrap()),f["authState"]);
-        assert_eq!(json!(from_value::<ApiErrorPayload>(f["expiredError"].clone()).unwrap()),f["expiredError"]);
-        assert_eq!(json!(from_value::<CalendarEvent>(f["event"].clone()).unwrap()),f["event"]);
+        use AuthStatus::*;
+        let f: Value = serde_json::from_str(include_str!("../../tests/fixtures/ipc.json")).unwrap();
+        assert_eq!(
+            json!([NeedsCredentials, SignedOut, SignedIn, Expired]),
+            f["statuses"]
+        );
+        assert_eq!(
+            json!([
+                AuthExpired,
+                Offline,
+                RateLimited,
+                InvalidCredentials,
+                ApiError
+            ]),
+            f["errors"]
+        );
+        assert_eq!(
+            json!(from_value::<AuthState>(f["authState"].clone()).unwrap()),
+            f["authState"]
+        );
+        assert_eq!(
+            json!(from_value::<ApiErrorPayload>(f["expiredError"].clone()).unwrap()),
+            f["expiredError"]
+        );
+        assert_eq!(
+            json!(from_value::<CalendarEvent>(f["event"].clone()).unwrap()),
+            f["event"]
+        );
     }
 }

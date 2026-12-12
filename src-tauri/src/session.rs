@@ -1,165 +1,307 @@
-use crate::{models::*,credentials::*,cache::*};
-use std::{path::PathBuf,sync::{Mutex,Arc}};
+use crate::{cache::*, credentials::*, models::*};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 use tokio::sync::Mutex as AsyncMutex;
 
-struct State{
- status:AuthStatus,id:Option<String>,attempt:u64,latest:Option<ViewRequest>,counter:u64,
- refresh:Arc<AsyncMutex<()>>,message:Option<String>
+struct State {
+    status: AuthStatus,
+    id: Option<String>,
+    attempt: u64,
+    latest: Option<ViewRequest>,
+    counter: u64,
+    refresh: Arc<AsyncMutex<()>>,
+    message: Option<String>,
 }
-impl State{
- fn auth(&self)->AuthState{
-  AuthState{status:self.status.clone(),session_id:self.id.clone(),last_request_id:self.id.as_ref().map(|_|self.counter),email:None,message:self.message.clone()}
- }
- fn check(&self,id:&str)->ApiResult<()>{
-  if self.id.as_deref()==Some(id){Ok(())}else{Err(ApiErrorPayload::stale())}
- }
+impl State {
+    fn auth(&self) -> AuthState {
+        AuthState {
+            status: self.status.clone(),
+            session_id: self.id.clone(),
+            last_request_id: self.id.as_ref().map(|_| self.counter),
+            email: None,
+            message: self.message.clone(),
+        }
+    }
+    fn check(&self, id: &str) -> ApiResult<()> {
+        if self.id.as_deref() == Some(id) {
+            Ok(())
+        } else {
+            Err(ApiErrorPayload::stale())
+        }
+    }
 }
-pub struct Session{
- pub store:Arc<dyn SecretStore>,dir:PathBuf,state:Mutex<State>,
- notify:Box<dyn Fn(String,AuthState)+Send+Sync>
+pub struct Session {
+    pub store: Arc<dyn SecretStore>,
+    dir: PathBuf,
+    state: Mutex<State>,
+    notify: Box<dyn Fn(String, AuthState) + Send + Sync>,
 }
-pub struct ActiveGrant{pub core:Arc<Session>,pub id:String,pub refresh:Arc<AsyncMutex<()>>}
-impl Session{
- pub fn new(store:Arc<dyn SecretStore>,dir:PathBuf,notify:impl Fn(String,AuthState)+Send+Sync+'static)->Arc<Self>{
-  let loaded=store.load_client_credentials().and_then(|c|match c{
-    None=>Ok((AuthStatus::NeedsCredentials,None)),
-    Some(_)=>Ok(match store.load_tokens()?{
-      Some(t)=>(AuthStatus::SignedIn,Some(t.session_id)),
-      None=>(AuthStatus::SignedOut,None)
-    })
-  });
-  let message=loaded.as_ref().err().cloned();
-  let (status,id)=loaded.unwrap_or((AuthStatus::NeedsCredentials,None));
-  if id.is_none(){let _=clear_event_cache(&dir);}
-  Arc::new(Self{store,dir,notify:Box::new(notify),state:Mutex::new(State{status,id,message,latest:None,counter:0,attempt:0,refresh:Arc::default()})})
- }
- pub fn status(&self)->AuthState{self.state.lock().unwrap().auth()}
- fn invalidate(&self,s:&mut State,status:AuthStatus,reset:bool)->ApiResult<u64>{
-  s.attempt+=1;
-  s.latest=None;
-  let id=s.id.take();
-  s.status=status;
-  s.message=None;
-  if let Some(id)=id{(self.notify)(id,s.auth())}
-  let cleared=self.store.clear_tokens().and(clear_event_cache(&self.dir))
-   .and(if reset{self.store.clear_client_credentials()}else{Ok(())});
-  if let Err(e)=cleared{s.message=Some(e.clone());return Err(e.into())}
-  Ok(s.attempt)
- }
- pub fn retire(&self,status:AuthStatus,reset:bool)->ApiResult<u64>{
-  self.invalidate(&mut self.state.lock().unwrap(),status,reset)
- }
- pub fn replace_client(&self,c:OAuthClientCredentials)->ApiResult<AuthState>{
-  let c=c.validated()?;
-  let mut s=self.state.lock().unwrap();
-  self.invalidate(&mut s,AuthStatus::SignedOut,false)?;
-  self.store.save_client_credentials(&c)?;
-  Ok(s.auth())
- }
- pub fn activate(&self,n:u64,t:&OAuthTokens)->ApiResult<AuthState>{
-  let mut s=self.state.lock().unwrap();
-  if n!=s.attempt||s.id.is_some(){return Err(ApiErrorPayload::stale())}
-  self.store.save_tokens(t)?;
-  s.id=Some(t.session_id.clone());s.status=AuthStatus::SignedIn;
-  s.refresh=Arc::default();s.counter=0;s.message=None;
-  Ok(s.auth())
- }
- pub fn grant(self:&Arc<Self>,id:&str)->ApiResult<ActiveGrant>{
-  let s=self.state.lock().unwrap();
-  s.check(id)?;
-  Ok(ActiveGrant{core:self.clone(),id:id.into(),refresh:s.refresh.clone()})
- }
- pub fn register(&self,v:&ViewRequest)->ApiResult<()>{
-  let mut s=self.state.lock().unwrap();s.check(&v.session_id)?;
-  if v.month_key.len()!=7||format!("{}-01",v.month_key).parse::<chrono::NaiveDate>().is_err()||
-   v.request_id==0||v.request_id>9_007_199_254_740_991||v.request_id<s.counter||
-   (v.request_id==s.counter&&s.latest.as_ref()!=Some(v)){return Err(ApiErrorPayload::stale())}
-  s.counter=v.request_id;s.latest=Some(v.clone());
-  Ok(())
- }
- pub fn cached(&self,v:&ViewRequest)->ApiResult<Option<Vec<CalendarEvent>>>{
-  self.register(v)?;
-  let s=self.state.lock().unwrap();
-  if s.latest.as_ref()!=Some(v){return Err(ApiErrorPayload::stale())}
-  Ok(load_cached_month(&self.dir,v)?)
- }
- pub fn commit(&self,v:&ViewRequest,events:&[CalendarEvent])->ApiResult<()>{
-  let s=self.state.lock().unwrap();
-  if s.latest.as_ref()!=Some(v){return Err(ApiErrorPayload::stale())}
-  Ok(save_cached_month(&self.dir,v,events)?)
- }
+pub struct ActiveGrant {
+    pub core: Arc<Session>,
+    pub id: String,
+    pub refresh: Arc<AsyncMutex<()>>,
 }
-impl ActiveGrant{
- pub fn current(&self)->ApiResult<()>{self.core.state.lock().unwrap().check(&self.id)}
- pub fn snapshot(&self)->ApiResult<(OAuthTokens,OAuthClientCredentials)>{
-  let s=self.core.state.lock().unwrap();s.check(&self.id)?;
-  let tokens=self.core.store.load_tokens()?.filter(|t|t.session_id==self.id).ok_or_else(ApiErrorPayload::stale)?;
-  let client=self.core.store.load_client_credentials()?.ok_or_else(ApiErrorPayload::stale)?;
-  Ok((tokens,client))
- }
- pub fn finish_refresh(&self,result:ApiResult<OAuthTokens>)->ApiResult<String>{
-  let mut s=self.core.state.lock().unwrap();s.check(&self.id)?;
-  match result{
-   Ok(t) if t.session_id==self.id=>{
-     if let Err(e)=self.core.store.save_tokens(&t){
-       self.core.invalidate(&mut s,AuthStatus::Expired,false)?;
-       return Err(e.into())
-     }
-     Ok(t.access_token)
-   }
-   Ok(_)=>Err(ApiErrorPayload::stale()),
-   Err(e)=>{
-    if e.kind==AppErrorKind::AuthExpired{self.core.invalidate(&mut s,AuthStatus::Expired,false)?;}
-    Err(e)
-   }
-  }
- }
- pub fn expire_if_current(&self,token:&str)->ApiResult<()>{
-  let mut s=self.core.state.lock().unwrap();s.check(&self.id)?;
-  if self.core.store.load_tokens()?.is_some_and(|t|t.access_token==token&&t.session_id==self.id){
-   self.core.invalidate(&mut s,AuthStatus::Expired,false)?;
-   Ok(())
-  }else{Err(ApiErrorPayload::stale())}
- }
- pub fn after_write(&self)->ApiResult<()>{
-  let mut s=self.core.state.lock().unwrap();s.check(&self.id)?;
-  s.latest=None;
-  if let Err(e)=clear_event_cache(&self.core.dir){s.message=Some(e)}
-  Ok(())
- }
+impl Session {
+    pub fn new(
+        store: Arc<dyn SecretStore>,
+        dir: PathBuf,
+        notify: impl Fn(String, AuthState) + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        let loaded = store.load_client_credentials().and_then(|c| match c {
+            None => Ok((AuthStatus::NeedsCredentials, None)),
+            Some(_) => Ok(match store.load_tokens()? {
+                Some(t) => (AuthStatus::SignedIn, Some(t.session_id)),
+                None => (AuthStatus::SignedOut, None),
+            }),
+        });
+        let message = loaded.as_ref().err().cloned();
+        let (status, id) = loaded.unwrap_or((AuthStatus::NeedsCredentials, None));
+        if id.is_none() {
+            let _ = clear_event_cache(&dir);
+        }
+        Arc::new(Self {
+            store,
+            dir,
+            notify: Box::new(notify),
+            state: Mutex::new(State {
+                status,
+                id,
+                message,
+                latest: None,
+                counter: 0,
+                attempt: 0,
+                refresh: Arc::default(),
+            }),
+        })
+    }
+    pub fn status(&self) -> AuthState {
+        self.state.lock().unwrap().auth()
+    }
+    fn invalidate(&self, s: &mut State, status: AuthStatus, reset: bool) -> ApiResult<u64> {
+        s.attempt += 1;
+        s.latest = None;
+        let id = s.id.take();
+        s.status = status;
+        s.message = None;
+        if let Some(id) = id {
+            (self.notify)(id, s.auth())
+        }
+        let cleared = self
+            .store
+            .clear_tokens()
+            .and(clear_event_cache(&self.dir))
+            .and(if reset {
+                self.store.clear_client_credentials()
+            } else {
+                Ok(())
+            });
+        if let Err(e) = cleared {
+            s.message = Some(e.clone());
+            return Err(e.into());
+        }
+        Ok(s.attempt)
+    }
+    pub fn retire(&self, status: AuthStatus, reset: bool) -> ApiResult<u64> {
+        self.invalidate(&mut self.state.lock().unwrap(), status, reset)
+    }
+    pub fn replace_client(&self, c: OAuthClientCredentials) -> ApiResult<AuthState> {
+        let c = c.validated()?;
+        let mut s = self.state.lock().unwrap();
+        self.invalidate(&mut s, AuthStatus::SignedOut, false)?;
+        self.store.save_client_credentials(&c)?;
+        Ok(s.auth())
+    }
+    pub fn activate(&self, n: u64, t: &OAuthTokens) -> ApiResult<AuthState> {
+        let mut s = self.state.lock().unwrap();
+        if n != s.attempt || s.id.is_some() {
+            return Err(ApiErrorPayload::stale());
+        }
+        self.store.save_tokens(t)?;
+        s.id = Some(t.session_id.clone());
+        s.status = AuthStatus::SignedIn;
+        s.refresh = Arc::default();
+        s.counter = 0;
+        s.message = None;
+        Ok(s.auth())
+    }
+    pub fn grant(self: &Arc<Self>, id: &str) -> ApiResult<ActiveGrant> {
+        let s = self.state.lock().unwrap();
+        s.check(id)?;
+        Ok(ActiveGrant {
+            core: self.clone(),
+            id: id.into(),
+            refresh: s.refresh.clone(),
+        })
+    }
+    pub fn register(&self, v: &ViewRequest) -> ApiResult<()> {
+        let mut s = self.state.lock().unwrap();
+        s.check(&v.session_id)?;
+        if v.month_key.len() != 7
+            || format!("{}-01", v.month_key)
+                .parse::<chrono::NaiveDate>()
+                .is_err()
+            || v.request_id == 0
+            || v.request_id > 9_007_199_254_740_991
+            || v.request_id < s.counter
+            || (v.request_id == s.counter && s.latest.as_ref() != Some(v))
+        {
+            return Err(ApiErrorPayload::stale());
+        }
+        s.counter = v.request_id;
+        s.latest = Some(v.clone());
+        Ok(())
+    }
+    pub fn cached(&self, v: &ViewRequest) -> ApiResult<Option<Vec<CalendarEvent>>> {
+        self.register(v)?;
+        let s = self.state.lock().unwrap();
+        if s.latest.as_ref() != Some(v) {
+            return Err(ApiErrorPayload::stale());
+        }
+        Ok(load_cached_month(&self.dir, v)?)
+    }
+    pub fn commit(&self, v: &ViewRequest, events: &[CalendarEvent]) -> ApiResult<()> {
+        let s = self.state.lock().unwrap();
+        if s.latest.as_ref() != Some(v) {
+            return Err(ApiErrorPayload::stale());
+        }
+        Ok(save_cached_month(&self.dir, v, events)?)
+    }
+}
+impl ActiveGrant {
+    pub fn current(&self) -> ApiResult<()> {
+        self.core.state.lock().unwrap().check(&self.id)
+    }
+    pub fn snapshot(&self) -> ApiResult<(OAuthTokens, OAuthClientCredentials)> {
+        let s = self.core.state.lock().unwrap();
+        s.check(&self.id)?;
+        let tokens = self
+            .core
+            .store
+            .load_tokens()?
+            .filter(|t| t.session_id == self.id)
+            .ok_or_else(ApiErrorPayload::stale)?;
+        let client = self
+            .core
+            .store
+            .load_client_credentials()?
+            .ok_or_else(ApiErrorPayload::stale)?;
+        Ok((tokens, client))
+    }
+    pub fn finish_refresh(&self, result: ApiResult<OAuthTokens>) -> ApiResult<String> {
+        let mut s = self.core.state.lock().unwrap();
+        s.check(&self.id)?;
+        match result {
+            Ok(t) if t.session_id == self.id => {
+                if let Err(e) = self.core.store.save_tokens(&t) {
+                    self.core.invalidate(&mut s, AuthStatus::Expired, false)?;
+                    return Err(e.into());
+                }
+                Ok(t.access_token)
+            }
+            Ok(_) => Err(ApiErrorPayload::stale()),
+            Err(e) => {
+                if e.kind == AppErrorKind::AuthExpired {
+                    self.core.invalidate(&mut s, AuthStatus::Expired, false)?;
+                }
+                Err(e)
+            }
+        }
+    }
+    pub fn expire_if_current(&self, token: &str) -> ApiResult<()> {
+        let mut s = self.core.state.lock().unwrap();
+        s.check(&self.id)?;
+        if self
+            .core
+            .store
+            .load_tokens()?
+            .is_some_and(|t| t.access_token == token && t.session_id == self.id)
+        {
+            self.core.invalidate(&mut s, AuthStatus::Expired, false)?;
+            Ok(())
+        } else {
+            Err(ApiErrorPayload::stale())
+        }
+    }
+    pub fn after_write(&self) -> ApiResult<()> {
+        let mut s = self.core.state.lock().unwrap();
+        s.check(&self.id)?;
+        s.latest = None;
+        if let Err(e) = clear_event_cache(&self.core.dir) {
+            s.message = Some(e)
+        }
+        Ok(())
+    }
 }
 #[cfg(test)]
-pub fn test_login(expiry:i64)->(tempfile::TempDir,ActiveGrant){
- let store=Arc::new(InMemorySecretStore::default());
- store.save_client_credentials(&OAuthClientCredentials{client_id:"id".into(),client_secret:"secret".into()}).unwrap();
- store.save_tokens(&OAuthTokens{access_token:"old".into(),refresh_token:Some("initial".into()),session_id:"A".into(),expires_at_epoch:expiry}).unwrap();
- let dir=tempfile::tempdir().unwrap();
- let core=Session::new(store,dir.path().into(),|_,_|{});
- (dir,core.grant("A").unwrap())
+pub fn test_login(expiry: i64) -> (tempfile::TempDir, ActiveGrant) {
+    let store = Arc::new(InMemorySecretStore::default());
+    store
+        .save_client_credentials(&OAuthClientCredentials {
+            client_id: "id".into(),
+            client_secret: "secret".into(),
+        })
+        .unwrap();
+    store
+        .save_tokens(&OAuthTokens {
+            access_token: "old".into(),
+            refresh_token: Some("initial".into()),
+            session_id: "A".into(),
+            expires_at_epoch: expiry,
+        })
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let core = Session::new(store, dir.path().into(), |_, _| {});
+    (dir, core.grant("A").unwrap())
 }
 #[cfg(test)]
-mod tests{
- use super::*;
- #[test]
- fn stale_views_and_retired_logins_never_commit(){
-  let (d,g)=test_login(0);
-  let c=&g.core;
-  let a=ViewRequest{session_id:"A".into(),month_key:"2026-12".into(),request_id:1};
-  let b=ViewRequest{request_id:2,month_key:"2027-01".into(),..a.clone()};
-  let back=ViewRequest{request_id:3,..a.clone()};
-  c.register(&a).unwrap();c.register(&b).unwrap();
-  assert!(c.commit(&a,&[]).is_err());
-  c.register(&back).unwrap();assert!(c.register(&a).is_err());
-  assert!(c.commit(&a,&[]).is_err());
-  c.commit(&back,&[]).unwrap();
-  assert!(load_cached_month(d.path(),&back).unwrap().is_some());
-  g.after_write().unwrap();assert!(c.commit(&back,&[]).is_err());
-  assert!(c.register(&back).is_err());
-  let first=c.retire(AuthStatus::SignedOut,false).unwrap();
-  c.retire(AuthStatus::SignedOut,false).unwrap();
-  assert!(c.activate(first,&OAuthTokens{session_id:"B".into(),access_token:"a".into(),refresh_token:None,expires_at_epoch:10}).is_err());
-  assert!(g.current().is_err());
-  assert!(load_cached_month(d.path(),&back).unwrap().is_none());
-  assert!(c.store.load_client_credentials().unwrap().is_some());
- }
+mod tests {
+    use super::*;
+    #[test]
+    fn stale_views_and_retired_logins_never_commit() {
+        let (d, g) = test_login(0);
+        let c = &g.core;
+        let a = ViewRequest {
+            session_id: "A".into(),
+            month_key: "2026-12".into(),
+            request_id: 1,
+        };
+        let b = ViewRequest {
+            request_id: 2,
+            month_key: "2027-01".into(),
+            ..a.clone()
+        };
+        let back = ViewRequest {
+            request_id: 3,
+            ..a.clone()
+        };
+        c.register(&a).unwrap();
+        c.register(&b).unwrap();
+        assert!(c.commit(&a, &[]).is_err());
+        c.register(&back).unwrap();
+        assert!(c.register(&a).is_err());
+        assert!(c.commit(&a, &[]).is_err());
+        c.commit(&back, &[]).unwrap();
+        assert!(load_cached_month(d.path(), &back).unwrap().is_some());
+        g.after_write().unwrap();
+        assert!(c.commit(&back, &[]).is_err());
+        assert!(c.register(&back).is_err());
+        let first = c.retire(AuthStatus::SignedOut, false).unwrap();
+        c.retire(AuthStatus::SignedOut, false).unwrap();
+        assert!(c
+            .activate(
+                first,
+                &OAuthTokens {
+                    session_id: "B".into(),
+                    access_token: "a".into(),
+                    refresh_token: None,
+                    expires_at_epoch: 10
+                }
+            )
+            .is_err());
+        assert!(g.current().is_err());
+        assert!(load_cached_month(d.path(), &back).unwrap().is_none());
+        assert!(c.store.load_client_credentials().unwrap().is_some());
+    }
 }
