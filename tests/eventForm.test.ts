@@ -73,3 +73,25 @@ it('hydrates inclusive dates and preserves unedited fields', () => {
   })
   expect(buildEventPatch(e, { ...draft, endTime: '00:00:30.1250' })).toEqual({})
 })
+it('keeps, changes or clears a Google event color without changing the event times', () => {
+  const event = { ...f.event, colorId: '11' }
+  const draft = eventToForm(event)
+  expect(draft.colorId).toBe('11')
+  expect(buildEventPatch(event, draft)).toEqual({})
+  expect(buildEventPatch(event, { ...draft, colorId: '2' })).toEqual({
+    colorId: '2',
+  })
+  expect(buildEventPatch(event, { ...draft, colorId: undefined })).toEqual({
+    colorId: null,
+  })
+  expect(
+    buildEventPatch(
+      { ...event, colorId: '123' },
+      { ...draft, colorId: '123', memo: '회의' },
+    ),
+  ).toEqual({ memo: '회의' })
+  for (const form of [base, overnight]) {
+    const result = validateEventForm({ ...form, colorId: '7' })
+    expect(result).toMatchObject({ ok: true, value: { colorId: '7' } })
+  }
+})

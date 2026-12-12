@@ -13,6 +13,7 @@ import {
 } from './ui/eventModal'
 import { koreanDay } from './calendar/korean'
 import { setupModal } from './ui/setupModal'
+import { initializeAppearance, chooseMonth, isGridYear } from './ui/preferences'
 import { bindResize } from './ui/resize'
 
 const today = () => formatLocalDate(new Date())
@@ -94,9 +95,11 @@ function refresh() {
   } else showSetup()
 }
 function select(delta: number) {
-  selected = delta
+  const target = delta
     ? shiftMonth(selected.year, selected.month, delta)
     : thisMonth()
+  if (!isGridYear(target.year)) return
+  selected = target
   load()
 }
 function openDate(date: string, events: CalendarEvent[]) {
@@ -176,7 +179,7 @@ function lockState(value: boolean) {
   lock.disabled = false
   lock.title = locked ? '위치 잠금 해제' : '위치 잠금'
   lock.setAttribute('aria-pressed', String(locked))
-  for (const el of document.querySelectorAll('header, h1, #grip'))
+  for (const el of document.querySelectorAll('header, #grip'))
     el.toggleAttribute('data-tauri-drag-region', !locked)
 }
 function warn(text: string) {
@@ -226,6 +229,12 @@ byId('lock').onclick = async () => {
     warn(asError(e).message)
   }
 }
+initializeAppearance()
+byId('monthPicker').onclick = () =>
+  chooseMonth(selected, (target) => {
+    selected = target
+    load()
+  })
 byId('account').onclick = showSetup
 byId('prev').onclick = () => select(-1)
 byId('next').onclick = () => select(1)

@@ -49,6 +49,8 @@ pub struct EventInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end_time: Option<String>,
     pub memo: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -70,6 +72,15 @@ pub struct EventPatch {
     pub start: Option<EventEndpoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub end: Option<EventEndpoint>,
+    // Absent leaves the color untouched; a JSON null restores the calendar default.
+    #[serde(default, deserialize_with = "color_change", skip_serializing_if = "Option::is_none")]
+    pub color_id: Option<Option<String>>,
+}
+
+fn color_change<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    <Option<String> as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -1,6 +1,6 @@
 [package]
 name = "gcal-desktop-widget"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 
 [lib]
@@ -35,7 +35,6 @@ reqwest = { version = "0.12", default-features = false, features = ["json","rust
 
 [target.'cfg(windows)'.dependencies]
 keyring = {version = "=3.6.3", default-features = false, features = ["windows-native"]}
-window-vibrancy = "0.6"
 windows-sys = {version="0.59", features=["Win32_Foundation","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Accessibility","Win32_Storage_FileSystem"]}
 
 [dev-dependencies]

@@ -12,6 +12,7 @@
         "decorations": false,
         "resizable": true,
         "transparent": true,
+        "shadow": false,
         "skipTaskbar": true,
         "width": 520,
         "height": 460,
@@ -37,5 +38,5 @@
   },
   "identifier": "com.leeeecw.gcalwidget",
   "productName": "GCal Desktop Widget",
-  "version": "0.1.1"
+  "version": "0.1.2"
 }

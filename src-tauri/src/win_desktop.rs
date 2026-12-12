@@ -250,7 +250,6 @@ mod native {
         DefSubclassProc(hwnd, msg, wp, lp)
     }
     pub fn install(w: &WebviewWindow) {
-        let _ = window_vibrancy::apply_acrylic(w, Some((22, 28, 38, 185)));
         let _ = WINDOW.set(w.clone());
         if let Ok(handle) = w.hwnd() {
             let h = handle.0 as HWND;

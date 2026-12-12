@@ -23,6 +23,7 @@ export function eventToForm({
   endDate,
   startTime,
   endTime,
+  colorId,
 }: CalendarEvent): EventInput {
   return {
     title,
@@ -30,6 +31,7 @@ export function eventToForm({
     allDay,
     startDate,
     endDate,
+    colorId,
     startTime: startTime ?? '09:00',
     endTime: endTime ?? '10:00',
   }
@@ -58,7 +60,8 @@ export function validateEventForm(input: EventInput): EventFormValidation {
     return { ok: false, error: '날짜를 확인해 주세요.' }
   if (compareDates(startDate, endDate) > 0)
     return { ok: false, error: '종료 날짜는 시작 날짜보다 빠를 수 없습니다.' }
-  const value = { title, memo, allDay, startDate, endDate }
+  const value: EventInput = { title, memo, allDay, startDate, endDate }
+  if (input.colorId) value.colorId = input.colorId
   if (allDay) return { ok: true, value }
   const startTime = clock(input.startTime),
     endTime = clock(input.endTime)
@@ -75,6 +78,7 @@ export function buildEventPatch(
   const patch: EventPatch = {}
   if (input.title !== original.title) patch.title = input.title
   if (input.memo !== original.memo) patch.memo = input.memo
+  if (input.colorId !== original.colorId) patch.colorId = input.colorId || null
   for (const field of ['start', 'end'] as const) {
     const dateKey = field === 'start' ? 'startDate' : 'endDate'
     const timeKey = field === 'start' ? 'startTime' : 'endTime'

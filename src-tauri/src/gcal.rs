@@ -81,6 +81,7 @@ pub fn model_input_to_google_body(e: &EventInput) -> ApiResult<Value> {
     model_patch_to_google_body(&EventPatch {
         title: Some(e.title.clone()),
         memo: Some(e.memo.clone()),
+        color_id: e.color_id.clone().map(Some),
         start: Some(EventEndpoint {
             date: e.start_date.clone(),
             time: if e.all_day {
@@ -105,6 +106,15 @@ pub fn model_patch_to_google_body(e: &EventPatch) -> ApiResult<Value> {
     }
     if let Some(m) = &e.memo {
         b["description"] = json!(m)
+    }
+    if let Some(color) = &e.color_id {
+        if !matches!(
+            color.as_deref(),
+            None | Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11")
+        ) {
+            return Err(ApiErrorPayload::api("일정 색상을 확인해 주세요."));
+        }
+        b["colorId"] = json!(color);
     }
     if let Some(s) = &e.start {
         b["start"] = boundary(s, false, &Local)?
@@ -327,6 +337,55 @@ mod tests {
             encode("2026-03-08", "03:30:00").unwrap()["dateTime"],
             "2026-03-08T03:30:00-04:00"
         );
+    }
+    #[tokio::test]
+    async fn event_colors_round_trip_and_reset_without_overwriting_other_fields() {
+        use mockito::Matcher;
+        let (_d, grant) = test_login(i64::MAX);
+        let mut server = mockito::Server::new_async().await;
+        let client = GcalClient::new(&server.url(), &server.url());
+        let mut response = event("e1");
+        response["colorId"] = json!("11");
+        let input: EventInput = serde_json::from_value(json!({
+            "title":"여행", "memo":"", "allDay":true, "colorId":"11",
+            "startDate":"2026-12-14", "endDate":"2026-12-16"
+        })).unwrap();
+        let create = server.mock("POST", "/calendars/primary/events")
+            .match_body(Matcher::Json(json!({
+                "summary":"여행","description":"","colorId":"11",
+                "start":{"date":"2026-12-14"}, "end":{"date":"2026-12-17"}
+            })))
+            .with_body(response.to_string())
+            .create_async().await;
+        let saved = client.create_event(&grant, &input).await.unwrap();
+        assert_eq!(saved.color_id.as_deref(), Some("11"));
+        create.assert_async().await;
+
+        for color in [json!("5"), Value::Null] {
+            let payload = json!({"colorId":color});
+            let patch: EventPatch = serde_json::from_value(payload.clone()).unwrap();
+            response["colorId"] = color.clone();
+            let update = server.mock("PATCH", "/calendars/primary/events/e1")
+                .match_body(Matcher::Json(payload))
+                .with_body(response.to_string())
+                .create_async().await;
+            let edited = client.update_event(&grant, "e1", &patch).await.unwrap();
+            assert_eq!(edited.color_id.as_deref(), color.as_str());
+            update.assert_async().await;
+        }
+    }
+    #[test]
+    fn unedited_colors_are_omitted_and_invalid_writes_rejected() {
+        let input: EventInput = serde_json::from_value(json!({
+            "title":"a", "memo":"", "allDay":true, "startDate":"2026-12-14", "endDate":"2026-12-14"
+        })).unwrap();
+        assert!(model_input_to_google_body(&input).unwrap().get("colorId").is_none());
+        let patch: EventPatch = serde_json::from_value(json!({"memo":"x"})).unwrap();
+        assert_eq!(model_patch_to_google_body(&patch).unwrap(), json!({"description":"x"}));
+        for bad in ["", "0", "01", "12", "#ffffff"] {
+            let patch: EventPatch = serde_json::from_value(json!({"colorId":bad})).unwrap();
+            assert!(model_patch_to_google_body(&patch).is_err());
+        }
     }
     #[tokio::test]
     async fn complete_pages_and_errors() {

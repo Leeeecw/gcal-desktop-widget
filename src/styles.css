@@ -6,7 +6,8 @@
     13px/1.5 'Segoe UI Variable',
     'Malgun Gothic',
     sans-serif;
-  --tint: rgba(248, 250, 254, 0.9);
+  --surface: 248 250 254;
+  --tint: rgb(var(--surface));
   --ink: #253044;
   --soft: #626f83;
   --rule: #34486921;
@@ -72,8 +73,28 @@ main {
   display: flex;
   flex-direction: column;
   padding: var(--rim);
-  background: var(--tint);
+  background: rgb(var(--surface) / var(--panel-alpha, 0.7));
   box-shadow: inset 0 0 0 1px var(--rule);
+}
+main.clear {
+  box-shadow: none;
+}
+main.contrast {
+  --soft: var(--ink);
+  --rule: #46546a55;
+  --halo: #ffffffed;
+}
+main.contrast :is(.cell, header button:not(.primary), #weekdays, aside) {
+  text-shadow:
+    0 0 2px var(--halo),
+    0 0 5px var(--halo),
+    0 1px 1px var(--halo);
+}
+main.contrast .now .day-number {
+  text-shadow: none;
+}
+main.contrast header svg {
+  filter: drop-shadow(0 0 1.5px var(--halo));
 }
 header,
 footer,
@@ -125,6 +146,23 @@ svg {
   stroke-linecap: round;
   stroke-linejoin: round;
   stroke-width: 1.75;
+}
+#monthPicker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: auto;
+  padding: 0 5px 0 3px;
+  letter-spacing: inherit;
+  color: var(--ink);
+}
+#monthPicker::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.6px 1.6px 0;
+  transform: translateY(-2px) rotate(45deg);
 }
 #prev,
 #next {
@@ -334,7 +372,7 @@ aside button {
   align-self: start;
   min-width: 0;
   margin: 0 2px;
-  color: color-mix(in srgb, var(--event) 53%, var(--ink));
+  color: color-mix(in srgb, var(--event) 36%, var(--ink));
   background-color: color-mix(in srgb, var(--event) 18%, var(--paper));
   border-left: 3px solid var(--event);
   border-radius: 4px;
@@ -457,7 +495,7 @@ form {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
-input:not([type='checkbox']),
+input:not([type='checkbox'], [type='range'], [type='radio']),
 textarea {
   display: block;
   width: 100%;
@@ -504,11 +542,154 @@ form #info {
   background: none;
 }
 .entry {
+  border-left: 4px solid var(--event);
+  background-color: color-mix(in srgb, var(--event) 11%, var(--paper));
   display: block;
   text-align: left;
   width: 100%;
   margin-top: 8px;
   overflow-wrap: anywhere;
+}
+.palette {
+  padding: 0;
+  margin: 0;
+  border: none;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.palette legend {
+  font-size: 12px;
+  font-weight: 550;
+  padding: 0;
+  margin-bottom: 6px;
+}
+.palette legend span {
+  color: var(--soft);
+  font-weight: 400;
+  margin-left: 5px;
+}
+.palette input {
+  margin: 0;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  background: var(--event);
+  border: 2px solid var(--paper);
+  border-radius: 50%;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.palette input[value=''] {
+  background: linear-gradient(
+    135deg,
+    var(--event) 46%,
+    var(--paper) 46% 54%,
+    var(--event) 54%
+  );
+}
+.palette input:checked {
+  box-shadow: 0 0 0 1.5px var(--event);
+}
+.palette input:checked:after {
+  content: '';
+  width: 4px;
+  height: 9px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+  filter: drop-shadow(0 1px 1px #1116);
+}
+.palette input:enabled:hover,
+.palette input:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 1px;
+}
+.palette input:focus:not(:focus-visible) {
+  outline: none;
+}
+.palette:disabled input {
+  cursor: default;
+}
+.palette:disabled input:not(:checked) {
+  opacity: 0.35;
+}
+dialog:has(#months, #transparency) {
+  width: min(324px, calc(100vw - 24px));
+}
+.year-controls {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.year-controls button {
+  font-size: 22px;
+  line-height: 30px;
+  width: 30px;
+  padding: 0;
+}
+#year {
+  margin: 0;
+  width: 68px;
+  padding: 4px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+}
+#year::-webkit-inner-spin-button {
+  appearance: none;
+}
+#months,
+.choices {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+#months {
+  margin-top: 16px;
+}
+#months button {
+  font-size: 13px;
+  padding: 9px 0;
+}
+dialog h2 label {
+  font: inherit;
+}
+#percentage {
+  font-weight: 650;
+  color: var(--accent);
+}
+#transparency {
+  width: 100%;
+  margin: 16px 0 10px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+dialog:has(#transparency)::backdrop {
+  background: none;
+  backdrop-filter: none;
+}
+dialog h3 {
+  margin: 16px 0 7px;
+  font-size: 13px;
+}
+.choices {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.choices button {
+  padding: 8px 1px;
+}
+.choices [aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 13%, var(--paper));
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+#resetStyle,
+#currentMonth {
+  background: none;
+  color: var(--accent);
 }
 #repeat {
   font-size: 12px;
@@ -576,6 +757,10 @@ body:has(dialog[open]) .handle {
     width: 28px;
     height: 28px;
   }
+  #monthPicker {
+    gap: 5px;
+    padding-inline: 2px 4px;
+  }
   #prev,
   #next {
     width: 20px;
@@ -606,6 +791,32 @@ body:has(dialog[open]) .handle {
   }
   form {
     gap: 8px;
+  }
+}
+@media (max-height: 475px) {
+  dialog:has(.palette) {
+    padding: 10px 14px;
+  }
+  form:has(.palette) {
+    gap: 5px;
+  }
+  form .date-detail {
+    margin-top: -3px;
+    font-size: 11px;
+  }
+  form .date-detail:empty {
+    display: none;
+  }
+  .palette legend {
+    margin-bottom: 3px;
+  }
+  form:has(.palette) input:is([name='title'], [type='date'], [name$='Time']),
+  form textarea {
+    margin-top: 2px;
+    padding-block: 4px;
+  }
+  form textarea {
+    height: 35px;
   }
 }
 @media (max-width: 588px) {
@@ -674,25 +885,29 @@ body:has(dialog[open]) .handle {
     font-size: 11px;
   }
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --ink: #f1f3fa;
-    --soft: #acbad0;
-    --tint: rgba(24, 32, 46, 0.79);
-    --paper: #202939;
-    --rule: #e3ebff22;
-    --hover: #d3e1ff15;
-    --accent: #a9befe;
-    --red: #ff99a4;
-    --blue: #9abafe;
-  }
-  button.primary,
-  .client #pick,
-  .cell.now .day-number {
-    color: #142649;
-  }
-  .bar {
-    color: color-mix(in srgb, var(--event) 23%, white);
-  }
+:root.dark {
+  --surface: 24 32 46;
+  --ink: #f1f3fa;
+  --soft: #acbad0;
+  --paper: #202939;
+  --rule: #e3ebff22;
+  --hover: #d3e1ff15;
+  --accent: #a9befe;
+  --red: #ff99a4;
+  --blue: #9abafe;
+}
+.dark body {
+  color-scheme: dark;
+}
+.dark main.contrast {
+  --rule: #e3ebff55;
+  --halo: #070b17ee;
+}
+.dark button.primary,
+.dark .client #pick,
+.dark .cell.now .day-number {
+  color: #142649;
+}
+.dark .bar {
+  color: color-mix(in srgb, var(--event) 23%, white);
 }

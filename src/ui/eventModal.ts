@@ -1,3 +1,4 @@
+import { eventColors, eventColor } from '../calendar/colors'
 import { koreanDay } from '../calendar/korean'
 import { api } from '../api/bridge'
 import { SyncState, asError } from '../api/syncState'
@@ -8,7 +9,7 @@ import {
   buildEventPatch,
 } from '../calendar/eventForm'
 import type { CalendarEvent, EventInput } from '../types/calendar'
-import { byId, titleFor, eventsOn } from './monthView'
+import { byId, calendarButton, titleFor, eventsOn } from './monthView'
 
 export const dialog = document.querySelector('dialog')!
 let repaint: (() => void) | undefined
@@ -53,16 +54,15 @@ export function dayList(
     detail.textContent = koreanDay(date).description
     dialog.append(caption, detail)
     for (const event of current) {
-      const row = document.createElement('button')
-      row.className = 'entry'
-      row.textContent = titleFor(event)
-      row.onclick = () => {
+      const title = titleFor(event)
+      const row = calendarButton('entry', title, title, () => {
         const latest = eventsOn(sync.events, date).find(
           (e) => e.id === event.id,
         )
         if (latest) editor(sync, date, latest)
         else paint()
-      }
+      })
+      row.style.setProperty('--event', eventColor(event.colorId))
       dialog.append(row)
     }
     const foot = document.createElement('footer'),
@@ -80,6 +80,30 @@ export function dayList(
   repaint = paint
   paint()
   dialog.showModal()
+  dialog.scrollTop = 0
+}
+function colorChoices(palette: HTMLFieldSetElement, current = '') {
+  const label = palette.querySelector('legend span')!
+  const choices = [...eventColors]
+  // Retain an unfamiliar Google ID if only the title, dates or notes are edited.
+  if (!choices.some((c) => c.id === current)) {
+    choices.push({ id: current, name: '기존 색상', hex: eventColor(current) })
+  }
+  for (const { id, name, hex } of choices) {
+    const swatch = document.createElement('input')
+    swatch.type = 'radio'
+    swatch.name = 'colorId'
+    swatch.value = id
+    swatch.title = name
+    swatch.setAttribute('aria-label', name)
+    swatch.style.setProperty('--event', hex)
+    swatch.checked = id === current
+    if (swatch.checked) label.textContent = name
+    swatch.onchange = () => {
+      label.textContent = name
+    }
+    palette.append(swatch)
+  }
 }
 export function editor(sync: SyncState, date: string, event?: CalendarEvent) {
   const id = sync.auth.sessionId
@@ -93,7 +117,12 @@ export function editor(sync: SyncState, date: string, event?: CalendarEvent) {
   const field = (key: keyof EventInput) =>
     form.elements.namedItem(key) as HTMLInputElement
   const original = event ? eventToForm(event) : createDefaultForm(date)
-  for (const key of Object.keys(original) as (keyof EventInput)[]) {
+  const palette = form.querySelector('fieldset')!
+  colorChoices(palette, original.colorId)
+  const fields = (Object.keys(original) as (keyof EventInput)[]).filter(
+    (key) => key !== 'colorId',
+  )
+  for (const key of fields) {
     if (key === 'allDay') field(key).checked = original.allDay
     else field(key).value = original[key] ?? ''
     field(key).disabled = readOnly
@@ -149,8 +178,8 @@ export function editor(sync: SyncState, date: string, event?: CalendarEvent) {
   function controls() {
     if (!form.isConnected) return
     const blocked = busy || readOnly || sync.readOnly
-    for (const key of Object.keys(original) as (keyof EventInput)[])
-      field(key).disabled = blocked
+    palette.disabled = blocked
+    for (const key of fields) field(key).disabled = blocked
     remove.disabled = save.disabled = blocked
     cancel.disabled = busy
     if (busy) dialog.dataset.saving = 'true'
@@ -198,6 +227,9 @@ export function editor(sync: SyncState, date: string, event?: CalendarEvent) {
     e.preventDefault()
     const result = validateEventForm({
       title: field('title').value,
+      colorId:
+        (form.elements.namedItem('colorId') as RadioNodeList).value ||
+        undefined,
       memo: field('memo').value,
       allDay: field('allDay').checked,
       startDate: field('startDate').value,
@@ -219,4 +251,5 @@ export function editor(sync: SyncState, date: string, event?: CalendarEvent) {
     } else void submit(() => api.add(id, result.value))
   }
   dialog.showModal()
+  dialog.scrollTop = 0
 }

@@ -9,6 +9,7 @@ const bridge = vi.hoisted(() => ({
   live: vi.fn(),
   cache: vi.fn(),
   edit: vi.fn(),
+  add: vi.fn(),
   auth: vi.fn(),
   login: vi.fn(),
   prefs: vi.fn(),
@@ -23,6 +24,7 @@ const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 12))
 const offline = { kind: 'offline', message: '연결 오류' }
 beforeEach(async () => {
   vi.resetModules()
+  localStorage.clear()
   vi.resetAllMocks()
   document.body.innerHTML = new DOMParser().parseFromString(
     markup,
@@ -51,14 +53,20 @@ beforeEach(async () => {
   bridge.cache.mockResolvedValue(null)
   bridge.live.mockResolvedValue([event])
 })
+const day = '[data-date="' + date + '"]'
+function doubleClick(selector: string) {
+  get(selector).dispatchEvent(
+    new MouseEvent('dblclick', { bubbles: true, detail: 2 }),
+  )
+}
 async function openDay() {
   await import('../src/main')
   await tick()
-  get('[data-date="' + date + '"]').click()
+  doubleClick(day)
 }
 async function edit() {
   await openDay()
-  get('.entry').click()
+  doubleClick('.entry')
   get('input[name=title]').value = '수정 중'
 }
 it('protects a pending edit from Escape and accidental cancellation', async () => {
@@ -118,7 +126,7 @@ it('replaces an open cached day list before enabling edits', async () => {
   resolve([{ ...event, title: '최신 제목' }])
   await tick()
   expect(get('.entry').textContent).toContain('최신 제목')
-  get('.entry').click()
+  doubleClick('.entry')
   expect(get('input[name=title]').value).toBe('최신 제목')
 })
 it('routes invalid client credentials to the configuration dialog', async () => {
@@ -168,3 +176,98 @@ it('starts login from the tray even if a previous attempt timed out', async () =
   await tick()
   expect(bridge.login).toHaveBeenCalledTimes(2)
 })
+
+it('requires two mouse clicks on dates and list entries, keeping the keyboard usable', async () => {
+  await import('../src/main')
+  await tick()
+  get(day).click()
+  expect(get('dialog[open]')).toBeNull()
+  doubleClick(day)
+  get('.entry').click()
+  expect(get('dialog[open] .entry')).toBeTruthy()
+  get('.entry').dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    }),
+  )
+  expect(get('input[name=title]').value).toBe(event.title)
+})
+it('previews a year without requesting events until a month is picked', async () => {
+  await import('../src/main')
+  await tick()
+  const calls = bridge.live.mock.calls.length
+  const y = Number(date.slice(0, 4))
+  get('#monthPicker').click()
+  expect(get('#monthPicker').hasAttribute('data-tauri-drag-region')).toBe(false)
+  expect(document.querySelectorAll('[data-month]')).toHaveLength(12)
+  get('#nextYear').click()
+  expect(bridge.live).toHaveBeenCalledTimes(calls)
+  get('[data-month="3"]').click()
+  await tick()
+  expect(get('dialog[open]')).toBeNull()
+  expect(get('#monthPicker').textContent).toContain(y + 1 + '년 3월')
+  expect(bridge.live).toHaveBeenCalledTimes(calls + 1)
+  expect(get('[data-date="' + (y + 1) + '-03-01"]')).toBeTruthy()
+})
+it('persists the background alone, including full transparency and zero transparency', async () => {
+  for (const transparency of [100, 0]) {
+    await import('../src/main')
+    await tick()
+    get('#appearance').click()
+    const slider = get('#transparency')
+    slider.value = String(transparency)
+    slider.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(get('#app').style.getPropertyValue('--panel-alpha')).toBe(
+      String(1 - transparency / 100),
+    )
+    expect(get('#app').style.opacity).toBe('')
+    get('#cancel').click()
+    get('#app').removeAttribute('style')
+    vi.resetModules()
+    await import('../src/main')
+    await tick()
+    expect(get('#app').style.getPropertyValue('--panel-alpha')).toBe(
+      String(1 - transparency / 100),
+    )
+    vi.resetModules()
+  }
+})
+it('selects a Google color on create and includes it in the request', async () => {
+  await import('../src/main')
+  await tick()
+  get('#add').click()
+  get('input[name=title]').value = '출장'
+  expect(document.querySelectorAll('input[name=colorId]')).toHaveLength(12)
+  get('input[name=colorId][value="3"]').click()
+  get('#save').click()
+  await tick()
+  expect(bridge.add).toHaveBeenCalledWith(
+    f.authState.sessionId,
+    expect.objectContaining({ title: '출장', colorId: '3' }),
+  )
+})
+it.each([
+  ['11', '5'],
+  ['11', ''],
+  ['123', '123'],
+])(
+  'edits %s → %s via the day list, sending only the change',
+  async (from, to) => {
+    bridge.live.mockResolvedValue([{ ...event, colorId: from }])
+    await openDay()
+    expect(get('.entry').style.getPropertyValue('--event')).toBeTruthy()
+    doubleClick('.entry')
+    expect(get('input[name=colorId]:checked').value).toBe(from)
+    get('input[name=colorId][value="' + to + '"]').click()
+    if (from === to) get('input[name=title]').value = '수정'
+    get('#save').click()
+    await tick()
+    expect(bridge.edit).toHaveBeenCalledWith(
+      f.authState.sessionId,
+      event.id,
+      from === to ? { title: '수정' } : { colorId: to || null },
+    )
+  },
+)

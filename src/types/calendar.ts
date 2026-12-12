@@ -32,6 +32,7 @@ export interface EventInput {
   startTime?: string
   endTime?: string
   memo: string
+  colorId?: string
 }
 
 export interface EventEndpoint {
@@ -42,6 +43,7 @@ export interface EventEndpoint {
 export interface EventPatch {
   title?: string
   memo?: string
+  colorId?: string | null
   start?: EventEndpoint
   end?: EventEndpoint
 }

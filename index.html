@@ -11,7 +11,13 @@
         <button id="prev" title="이전 달" aria-label="이전 달">
           <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg>
         </button>
-        <h1 aria-live="polite"></h1>
+        <h1 aria-live="polite">
+          <button
+            id="monthPicker"
+            aria-haspopup="dialog"
+            title="연도와 월 선택"
+          ></button>
+        </h1>
         <button id="next" title="다음 달" aria-label="다음 달">
           <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
         </button>
@@ -20,6 +26,17 @@
         <button id="refresh" title="새로고침" aria-label="새로고침">
           <svg viewBox="0 0 24 24">
             <path d="M20 5v6h-6m6 0a8 8 0 1 0-2 6" />
+          </svg>
+        </button>
+        <button
+          id="appearance"
+          title="배경 설정"
+          aria-label="배경 설정"
+          aria-haspopup="dialog"
+        >
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" stroke="none" />
           </svg>
         </button>
         <button id="lock" title="위치 잠금" disabled aria-label="위치 잠금">
@@ -55,6 +72,50 @@
       <div id="grid"></div>
     </main>
     <dialog aria-labelledby="caption"></dialog>
+    <template id="month-select">
+      <div class="row">
+        <h2 id="caption">월 선택</h2>
+        <div class="year-controls">
+          <button id="prevYear" aria-label="이전 연도">‹</button>
+          <input
+            id="year"
+            type="number"
+            aria-label="연도"
+            min="1001"
+            max="9998"
+            required
+          />
+          <button id="nextYear" aria-label="다음 연도">›</button>
+        </div>
+      </div>
+      <div id="months"></div>
+      <footer>
+        <button id="currentMonth">이번 달</button><span></span
+        ><button id="cancel">닫기</button>
+      </footer>
+    </template>
+    <template id="appearance-settings">
+      <div class="row">
+        <h2 id="caption"><label for="transparency">배경 투명도</label></h2>
+        <output for="transparency" id="percentage"></output>
+      </div>
+      <input id="transparency" type="range" min="0" max="100" />
+      <div class="choices" id="presets">
+        <button data-level="0">불투명</button>
+        <button data-level="50">반투명</button>
+        <button data-level="100">완전 투명</button>
+      </div>
+      <h3>화면 테마</h3>
+      <div class="choices" id="themes">
+        <button data-theme="auto">시스템 설정</button>
+        <button data-theme="light">라이트</button>
+        <button data-theme="dark">다크</button>
+      </div>
+      <footer>
+        <button id="resetStyle">기본값 복원</button><span></span
+        ><button id="cancel" class="primary">완료</button>
+      </footer>
+    </template>
     <template id="setup">
       <div class="identity">
         <img src="/src-tauri/icons/icon.png" width="44" height="44" alt="" />
@@ -112,6 +173,9 @@
           maxlength="1024"
           autofocus
         />
+        <fieldset class="palette">
+          <legend>일정 색상 <span></span></legend>
+        </fieldset>
         <div class="pair">
           <label>시작일<input type="date" name="startDate" /></label>
           <label>종료일<input type="date" name="endDate" /></label>

@@ -1,3 +1,4 @@
+import { eventColor } from '../calendar/colors'
 import { koreanDay } from '../calendar/korean'
 import { buildMonthGrid, formatLocalDate } from '../calendar/grid'
 import {
@@ -8,13 +9,23 @@ import {
 import type { CalendarEvent } from '../types/calendar'
 export const byId = (id: string) =>
   document.getElementById(id) as HTMLButtonElement
-function button(cls: string, text: string, label: string, click: () => void) {
+export function calendarButton(
+  cls: string,
+  text: string,
+  label: string,
+  open: () => void,
+) {
   const b = document.createElement('button')
   b.className = cls
   b.textContent = text
-  b.title = label
+  b.title = label + ' · 더블클릭으로 열기'
   b.setAttribute('aria-label', label)
-  b.onclick = click
+  b.ondblclick = open
+  b.onkeydown = (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    e.preventDefault()
+    if (!e.repeat) open()
+  }
   return b
 }
 export const titleFor = (e: CalendarEvent) =>
@@ -30,20 +41,6 @@ export function eventsOn(events: CalendarEvent[], date: string) {
         (a.startTime ?? '').localeCompare(b.startTime ?? ''),
     )
 }
-const palette = [
-  '#5079db',
-  '#9273d1',
-  '#28987d',
-  '#9f67be',
-  '#d1514e',
-  '#d29b26',
-  '#e07a31',
-  '#18a3ae',
-  '#7b8594',
-  '#4566c7',
-  '#35945c',
-  '#be4241',
-]
 export class MonthView {
   private host = document.querySelector<HTMLElement>('#grid')!
   private frame = 0
@@ -78,7 +75,7 @@ export class MonthView {
   }
   render(year: number, month: number, events: CalendarEvent[]) {
     const grid = buildMonthGrid(year, month, formatLocalDate(new Date()))
-    document.querySelector('h1')!.textContent = year + '년 ' + month + '월'
+    byId('monthPicker').textContent = year + '년 ' + month + '월'
     this.host.style.gridTemplateRows =
       'repeat(' + grid.weeks.length + ',minmax(var(--reserved),1fr))'
     this.host.replaceChildren()
@@ -88,7 +85,7 @@ export class MonthView {
       const badges = days.map((d) => {
         const { lunar, holiday, description } = koreanDay(d.dateStr)
         const label = [d.dateStr, description].filter(Boolean).join(' · ')
-        const cell = button(
+        const cell = calendarButton(
           'cell' +
             (d.isCurrentMonth ? '' : ' muted') +
             (d.isToday ? ' now' : ''),
@@ -137,7 +134,7 @@ export class MonthView {
         for (const b of bars) {
           const e = b.event
           const label = titleFor(e)
-          const el = button(
+          const el = calendarButton(
             'bar' +
               (b.continuesLeft ? ' from' : '') +
               (b.continuesRight ? ' into' : ''),
@@ -147,10 +144,7 @@ export class MonthView {
             label,
             () => this.edit(e),
           )
-          el.style.setProperty(
-            '--event',
-            palette[Number(e.colorId ?? 0)] ?? palette[0],
-          )
+          el.style.setProperty('--event', eventColor(e.colorId))
           el.style.gridColumn = b.startCol + 1 + ' / span ' + b.span
           el.style.gridRow = String(2 + b.lane)
           row.append(el)
