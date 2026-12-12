@@ -1,3 +1,4 @@
+pub mod credentials;
 pub mod models;
 pub fn run() {
     tauri::Builder::default()
@@ -6,3 +7,5 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .run(tauri::generate_context!()).expect("캘린더를 시작할 수 없습니다.");
 }
+
+
