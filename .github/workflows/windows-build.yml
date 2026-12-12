@@ -65,6 +65,19 @@ jobs:
           $p = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$dest" -Wait -PassThru -WindowStyle Hidden
           if ($p.ExitCode -ne 0) { throw "NSIS exit code $($p.ExitCode)" }
           $installed = Join-Path $dest 'gcal-desktop-widget.exe'
-          if ((Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath src-tauri/target/release/gcal-desktop-widget.exe).Hash) {
-            throw "Installed app differs from release binary"
-          }
+          $portable = 'src-tauri/target/release/gcal-desktop-widget.exe'
+          # Tauri packages an NSS-tagged copy, then restores the standalone UNK binary.
+          # Compute the expected digest in memory without changing either file.
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $portable).ProviderPath)
+          $ascii = [Text.Encoding]::ASCII
+          $tag = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+          $pos = $ascii.GetString($bytes).IndexOf($tag, [StringComparison]::Ordinal)
+          if ($pos -lt 0) { throw 'Missing standalone Tauri bundle type' }
+          $ascii.GetBytes('__TAURI_BUNDLE_TYPE_VAR_NSS').CopyTo($bytes, $pos)
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          try {
+            $expected = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+          } finally { $sha.Dispose() }
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $installed).Hash
+          if ($actual -ne $expected) { throw 'Unexpected changes in the installed app' }
+          Write-Output "NSIS payload matches the release with its expected bundle type. SHA256 $actual"
