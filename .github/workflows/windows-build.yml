@@ -32,16 +32,8 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: cargo metadata --manifest-path src-tauri/Cargo.toml --no-deps --format-version 1
-      - run: cargo build --manifest-path src-tauri/Cargo.toml --lib --bin gcal-desktop-widget
-      - name: Capture Rust dependency lock and formatted sources
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml
-      - uses: actions/upload-artifact@v7
-        with:
-          name: rust-snapshot
-          path: |
-            src-tauri/src/*.rs
-            src-tauri/Cargo.lock
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --lib --bin gcal-desktop-widget
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run tauri -- build
       - name: Verify both Windows binaries
         shell: pwsh
@@ -64,3 +56,15 @@ jobs:
           name: windows-exe
           path: src-tauri/target/release/gcal-desktop-widget.exe
           if-no-files-found: error
+      - name: Verify a silent NSIS installation on the disposable runner
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $installer = Get-ChildItem -LiteralPath src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'GCalInstall'
+          $p = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$dest" -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode -ne 0) { throw "NSIS exit code $($p.ExitCode)" }
+          $installed = Join-Path $dest 'gcal-desktop-widget.exe'
+          if ((Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath src-tauri/target/release/gcal-desktop-widget.exe).Hash) {
+            throw "Installed app differs from release binary"
+          }
