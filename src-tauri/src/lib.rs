@@ -31,6 +31,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(windows))]
     let store: Arc<dyn credentials::SecretStore> = Arc::new(Unsupported);
     let auth = session::Session::new(store, dir.clone(), move |id, state| {
+        if let Some(message) = state.message.as_ref() {
+            let _ = handle.emit("widget://warning", message);
+            return;
+        }
         let _ = handle.emit(
             "widget://auth-changed",
             serde_json::json!({"retiredId":id,"auth":state}),

@@ -1,9 +1,51 @@
 use crate::{cache::*, credentials::*, models::*};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use tokio::sync::Mutex as AsyncMutex;
+
+// A failed credential deletion must survive an application restart. The marker
+// contains only the desired logged-out state, never a token or account name.
+const RETIREMENT: &str = "retirement.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Retirement {
+    status: AuthStatus,
+    reset: bool,
+}
+
+impl Retirement {
+    fn finish(&self, store: &dyn SecretStore, dir: &Path) -> Result<(), String> {
+        let tokens = store.clear_tokens();
+        let client = if self.reset { store.clear_client_credentials() } else { Ok(()) };
+        let events = clear_event_cache(dir);
+        tokens.and(client).and(events)?;
+        if self.status != AuthStatus::Expired {
+            match std::fs::remove_file(dir.join(RETIREMENT)) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return Err("로그아웃 기록을 정리할 수 없습니다.".into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn recover(store: &dyn SecretStore, dir: &Path) -> Option<(AuthStatus, Option<String>)> {
+        let bytes = match std::fs::read(dir.join(RETIREMENT)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(_) => return Some((AuthStatus::SignedOut, Some("로그아웃 기록을 확인할 수 없습니다.".into()))),
+            Ok(data) => data,
+        };
+        let mut action = serde_json::from_slice::<Self>(&bytes)
+            .unwrap_or(Self { status: AuthStatus::SignedOut, reset: false });
+        if action.status == AuthStatus::SignedIn {
+            action.status = AuthStatus::SignedOut;
+        }
+        let error = action.finish(store, dir).err();
+        Some((action.status, error))
+    }
+}
 
 struct State {
     status: AuthStatus,
@@ -49,18 +91,23 @@ impl Session {
         dir: PathBuf,
         notify: impl Fn(String, AuthState) + Send + Sync + 'static,
     ) -> Arc<Self> {
-        let loaded = store.load_client_credentials().and_then(|c| match c {
-            None => Ok((AuthStatus::NeedsCredentials, None)),
-            Some(_) => Ok(match store.load_tokens()? {
-                Some(t) => (AuthStatus::SignedIn, Some(t.session_id)),
-                None => (AuthStatus::SignedOut, None),
-            }),
-        });
-        let message = loaded.as_ref().err().cloned();
-        let (status, id) = loaded.unwrap_or((AuthStatus::NeedsCredentials, None));
-        if id.is_none() {
-            let _ = clear_event_cache(&dir);
-        }
+        let (status, id, message) = if let Some((status, message)) = Retirement::recover(store.as_ref(), &dir) {
+            (status, None, message)
+        } else {
+            let loaded = store.load_client_credentials().and_then(|c| match c {
+                None => Ok((AuthStatus::NeedsCredentials, None)),
+                Some(_) => Ok(match store.load_tokens()? {
+                    Some(t) => (AuthStatus::SignedIn, Some(t.session_id)),
+                    None => (AuthStatus::SignedOut, None),
+                }),
+            });
+            let message = loaded.as_ref().err().cloned();
+            let (status, id) = loaded.unwrap_or((AuthStatus::NeedsCredentials, None));
+            if id.is_none() {
+                let _ = clear_event_cache(&dir);
+            }
+            (status, id, message)
+        };
         Arc::new(Self {
             store,
             dir,
@@ -85,20 +132,18 @@ impl Session {
         let id = s.id.take();
         s.status = status;
         s.message = None;
-        if let Some(id) = id {
-            (self.notify)(id, s.auth())
+        let action = Retirement { status: s.status.clone(), reset };
+        let saved = atomic(&self.dir, RETIREMENT, &action);
+        if let Some(ref old) = id {
+            (self.notify)(old.clone(), s.auth())
         }
-        let cleared = self
-            .store
-            .clear_tokens()
-            .and(clear_event_cache(&self.dir))
-            .and(if reset {
-                self.store.clear_client_credentials()
-            } else {
-                Ok(())
-            });
-        if let Err(e) = cleared {
+        // Always attempt cleanup, even when the file system is unavailable.
+        let cleared = action.finish(self.store.as_ref(), &self.dir);
+        if let Err(e) = cleared.and(saved) {
             s.message = Some(e.clone());
+            if let Some(old) = id {
+                (self.notify)(old, s.auth())
+            }
             return Err(e.into());
         }
         Ok(s.attempt)

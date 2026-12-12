@@ -64,7 +64,7 @@ pub fn clamp_window_prefs(p: WindowPrefs, monitors: &[MonitorWorkArea]) -> Optio
     best
 }
 const IO: &str = "로컬 캘린더 파일을 처리하지 못했습니다.";
-fn atomic(dir: &Path, name: &str, data: &impl serde::Serialize) -> Result<(), String> {
+pub(crate) fn atomic(dir: &Path, name: &str, data: &impl serde::Serialize) -> Result<(), String> {
     let tmp = dir.join(format!("{name}.tmp"));
     let value = serde_json::to_vec(data).map_err(|_| IO.to_string())?;
     fs::create_dir_all(dir)
