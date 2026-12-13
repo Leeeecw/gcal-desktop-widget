@@ -24,6 +24,7 @@ function setup() {
   const cache = deferred(),
     reads: ReturnType<typeof deferred>[] = []
   const reset = vi.fn()
+  const changed = vi.fn()
   const sync = new SyncState(
     {
       cache: () => cache.promise,
@@ -33,11 +34,11 @@ function setup() {
         return d.promise
       },
     },
-    () => {},
+    changed,
     reset,
   )
   sync.setAuth(signed)
-  return { sync, reads, cache, reset }
+  return { sync, reads, cache, reset, changed }
 }
 it('maps KST, EST, grant expiry and throttling', () => {
   for (const [n, s] of [
@@ -115,4 +116,20 @@ it('coalesces timers and refreshes the current month after save', async () => {
   await Promise.all([first, second])
   expect(sync.events).toEqual(fresh)
   expect(sync.month).toBe(jan)
+})
+it('notifies listeners to stop the spinner if a write cancels an in-flight load and then fails', async () => {
+  const { sync, reads, changed } = setup()
+  const initial = sync.load(dec)
+  reads[0].finish(old)
+  await initial
+  const loadingAtChange: boolean[] = []
+  changed.mockImplementation(() => loadingAtChange.push(sync.loading))
+  const refresh = sync.load(dec, 'timer')
+  expect(loadingAtChange.at(-1)).toBe(true)
+  await expect(
+    sync.write(() => Promise.reject({ kind: 'api_error', message: 'bad' })),
+  ).rejects.toMatchObject({ kind: 'api_error' })
+  reads[1].finish(old)
+  await refresh
+  expect(loadingAtChange.at(-1)).toBe(false)
 })

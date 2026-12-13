@@ -144,7 +144,10 @@ export class SyncState {
       version = this.version
     if (!id || this.readOnly) return false
     this.view = null
-    this.loading = false
+    if (this.loading) {
+      this.loading = false
+      this.changed()
+    }
     try {
       await send(id)
     } catch (e) {
