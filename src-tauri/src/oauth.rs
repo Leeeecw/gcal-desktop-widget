@@ -140,17 +140,43 @@ async fn callback(listener: TcpListener, state: &str) -> ApiResult<String> {
             .await
             .map_err(|_| ApiErrorPayload::offline())?;
         let mut line = String::new();
-        let mut reader = BufReader::new((&mut stream).take(8192));
-        if !matches!(
-            timeout(Duration::from_secs(3), reader.read_line(&mut line)).await,
-            Ok(Ok(_))
-        ) {
+        let got_line = {
+            let mut reader = BufReader::new((&mut stream).take(8192));
+            if matches!(
+                timeout(Duration::from_secs(3), reader.read_line(&mut line)).await,
+                Ok(Ok(n)) if n > 0
+            ) {
+                // Drain remaining HTTP headers so closing the socket on Windows avoids TCP RST.
+                let mut header = String::new();
+                let _ = timeout(Duration::from_secs(2), async {
+                    loop {
+                        header.clear();
+                        match reader.read_line(&mut header).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) if header == "\r\n" || header == "\n" => break,
+                            Ok(_) => {}
+                        }
+                    }
+                })
+                .await;
+                true
+            } else {
+                false
+            }
+        };
+        if !got_line {
             continue;
         }
         let Some(target) = line
             .strip_prefix("GET /?")
             .and_then(|s| s.split_whitespace().next())
         else {
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            let _ = stream.shutdown().await;
             continue;
         };
         let params: std::collections::HashMap<_, _> =
@@ -164,7 +190,13 @@ async fn callback(listener: TcpListener, state: &str) -> ApiResult<String> {
         } else {
             "로그인을 완료하지 못했습니다. 캘린더로 돌아가세요."
         };
-        let response=format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n<!doctype html><html lang=ko><title>월간 캘린더</title><p>{msg}</p></html>");
+        let body = format!(
+            "<!doctype html><html lang=ko><title>월간 캘린더</title><p>{msg}</p></html>"
+        );
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
         let _ = stream.write_all(response.as_bytes()).await;
         let _ = stream.shutdown().await;
         if valid {
@@ -174,11 +206,16 @@ async fn callback(listener: TcpListener, state: &str) -> ApiResult<String> {
         }
     }
 }
-pub async fn run_loopback_login<F: FnOnce(&str) -> Result<(), String>>(
+pub async fn run_loopback_login<F, C>(
     store: &dyn SecretStore,
     token_endpoint: &str,
     open_browser: F,
-) -> ApiResult<OAuthTokens> {
+    cancel: C,
+) -> ApiResult<OAuthTokens>
+where
+    F: FnOnce(&str) -> Result<(), String>,
+    C: std::future::Future<Output = ()>,
+{
     let c = store.load_client_credentials()?.ok_or_else(invalid)?;
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -197,9 +234,12 @@ pub async fn run_loopback_login<F: FnOnce(&str) -> Result<(), String>>(
         &state,
         &pkce.challenge,
     ))?;
-    let code = timeout(Duration::from_secs(180), callback(listener, &state))
-        .await
-        .map_err(|_| ApiErrorPayload::api("로그인 시간이 지났습니다. 다시 시도해 주세요."))??;
+    let code = tokio::select! {
+        res = timeout(Duration::from_secs(180), callback(listener, &state)) => {
+            res.map_err(|_| ApiErrorPayload::api("로그인 시간이 지났습니다. 다시 시도해 주세요."))??
+        }
+        _ = cancel => return Err(ApiErrorPayload::stale()),
+    };
     exchange(
         &client(),
         token_endpoint,
@@ -322,6 +362,129 @@ mod tests {
             .load_client_credentials()
             .unwrap()
             .is_some());
+    }
+    async fn http_get(addr: std::net::SocketAddr, path: &str) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nUser-Agent: test\r\n\r\n");
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).await.unwrap();
+        reply
+    }
+    fn parse_auth_redirect(url: &str) -> (std::net::SocketAddr, String) {
+        let parsed = Url::parse(url).unwrap();
+        let redirect = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "redirect_uri")
+            .unwrap()
+            .1
+            .into_owned();
+        let state = parsed
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .unwrap()
+            .1
+            .into_owned();
+        let addr = Url::parse(&redirect)
+            .unwrap()
+            .socket_addrs(|| None)
+            .unwrap()[0];
+        (addr, state)
+    }
+    #[tokio::test]
+    async fn loopback_callback_validates_state_cancel_and_exchanges_code() {
+        let store = InMemorySecretStore::default();
+        store
+            .save_client_credentials(&OAuthClientCredentials {
+                client_id: "123-example.apps.googleusercontent.com".into(),
+                client_secret: "secret".into(),
+            })
+            .unwrap();
+        let mut server = mockito::Server::new_async().await;
+        let token_mock = server
+            .mock("POST", "/")
+            .with_body(r#"{"access_token":"live","refresh_token":"ref","expires_in":3600}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let tokens = run_loopback_login(
+            &store,
+            &server.url(),
+            |url| {
+                let (addr, state) = parse_auth_redirect(url);
+                tokio::spawn(async move {
+                    assert!(http_get(addr, "/favicon.ico")
+                        .await
+                        .starts_with("HTTP/1.1 404"));
+                    assert!(http_get(addr, "/?state=wrong&code=bad")
+                        .await
+                        .contains("완료하지 못했습니다"));
+                    let ok = http_get(addr, &format!("/?state={state}&code=good")).await;
+                    assert!(ok.contains("Content-Length:"));
+                    assert!(ok.contains("인증 요청을 받았습니다"));
+                });
+                Ok(())
+            },
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(tokens.access_token, "live");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("ref"));
+        token_mock.assert_async().await;
+
+        let Err(cancelled) = run_loopback_login(
+            &store,
+            &server.url(),
+            |url| {
+                let (addr, state) = parse_auth_redirect(url);
+                tokio::spawn(async move {
+                    let reply =
+                        http_get(addr, &format!("/?state={state}&error=access_denied")).await;
+                    assert!(reply.contains("완료하지 못했습니다"));
+                });
+                Ok(())
+            },
+            std::future::pending(),
+        )
+        .await
+        else {
+            panic!("expected cancelled login error");
+        };
+        assert!(cancelled.message.contains("취소"));
+    }
+    #[tokio::test]
+    async fn loopback_login_stops_when_cancelled() {
+        let store = InMemorySecretStore::default();
+        store
+            .save_client_credentials(&OAuthClientCredentials {
+                client_id: "123-example.apps.googleusercontent.com".into(),
+                client_secret: "secret".into(),
+            })
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::watch::channel(0u64);
+        let (addr_tx, addr_rx) = tokio::sync::oneshot::channel();
+        let Err(err) = run_loopback_login(
+            &store,
+            "http://127.0.0.1:1",
+            |url| {
+                let (addr, _) = parse_auth_redirect(url);
+                let _ = addr_tx.send(addr);
+                let _ = tx.send(1);
+                Ok(())
+            },
+            async move {
+                let _ = rx.wait_for(|&v| v != 0).await;
+            },
+        )
+        .await
+        else {
+            panic!("expected stale error on cancellation");
+        };
+        assert_eq!(err, ApiErrorPayload::stale());
+        let addr = addr_rx.await.unwrap();
+        assert!(tokio::net::TcpStream::connect(addr).await.is_err());
     }
     #[tokio::test]
     async fn single_flight_and_late_responses() {

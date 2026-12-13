@@ -13,9 +13,7 @@ pub struct Backend {
 pub fn get_auth_status(state: State<'_, Backend>) -> AuthState {
     state.auth.status()
 }
-#[tauri::command]
-pub fn import_client_secret_file(state: State<'_, Backend>, path: String) -> ApiResult<AuthState> {
-    let path = std::path::Path::new(&path);
+fn read_client_secret_file(path: &std::path::Path) -> ApiResult<OAuthClientCredentials> {
     if !path
         .extension()
         .is_some_and(|v| v.eq_ignore_ascii_case("json"))
@@ -30,8 +28,12 @@ pub fn import_client_secret_file(state: State<'_, Backend>, path: String) -> Api
     }
     let raw = std::fs::read_to_string(path)
         .map_err(|_| ApiErrorPayload::api("인증 파일을 열 수 없습니다."))?;
-    let c = parse_installed_client_secret_json(&raw)
-        .map_err(|e| ApiErrorPayload::new(AppErrorKind::InvalidCredentials, &e))?;
+    parse_installed_client_secret_json(&raw)
+        .map_err(|e| ApiErrorPayload::new(AppErrorKind::InvalidCredentials, &e))
+}
+#[tauri::command]
+pub fn import_client_secret_file(state: State<'_, Backend>, path: String) -> ApiResult<AuthState> {
+    let c = read_client_secret_file(std::path::Path::new(&path))?;
     state.auth.replace_client(c)
 }
 #[tauri::command]
@@ -54,11 +56,19 @@ pub async fn start_oauth_login(
         return Err(ApiErrorPayload::api("먼저 인증 정보를 등록해 주세요."));
     }
     let n = state.auth.retire(AuthStatus::SignedOut, false)?;
-    let candidate = oauth::run_loopback_login(state.auth.store.as_ref(), oauth::TOKEN_URL, |url| {
-        app.opener()
-            .open_url(url, None::<&str>)
-            .map_err(|_| "기본 브라우저를 열 수 없습니다.".to_string())
-    })
+    let mut attempts = state.auth.subscribe_attempt();
+    let candidate = oauth::run_loopback_login(
+        state.auth.store.as_ref(),
+        oauth::TOKEN_URL,
+        |url| {
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|_| "기본 브라우저를 열 수 없습니다.".to_string())
+        },
+        async move {
+            let _ = attempts.wait_for(|&v| v != n).await;
+        },
+    )
     .await?;
     state.auth.activate(n, &candidate)
 }
@@ -136,4 +146,39 @@ pub fn set_window_locked(window: WebviewWindow, locked: bool) -> ApiResult<Windo
 #[tauri::command]
 pub fn restore_widget(window: WebviewWindow) {
     desktop::restore_desktop_widget(&window)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn client_secret_file_validates_extension_size_and_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        let valid = r#"{"installed":{"client_id":"123-example.apps.googleusercontent.com","client_secret":"sec"}}"#;
+
+        let wrong_ext = dir.path().join("client.txt");
+        std::fs::write(&wrong_ext, valid).unwrap();
+        assert_eq!(
+            read_client_secret_file(&wrong_ext).err().unwrap().kind,
+            AppErrorKind::InvalidCredentials
+        );
+
+        let missing = dir.path().join("missing.json");
+        assert_eq!(
+            read_client_secret_file(&missing).err().unwrap().kind,
+            AppErrorKind::InvalidCredentials
+        );
+
+        let huge = dir.path().join("huge.json");
+        std::fs::write(&huge, vec![b' '; 256 * 1024]).unwrap();
+        assert_eq!(
+            read_client_secret_file(&huge).err().unwrap().kind,
+            AppErrorKind::InvalidCredentials
+        );
+
+        let upper = dir.path().join("CLIENT.JSON");
+        std::fs::write(&upper, valid).unwrap();
+        let creds = read_client_secret_file(&upper).unwrap();
+        assert_eq!(creds.client_id, "123-example.apps.googleusercontent.com");
+        assert_eq!(creds.client_secret, "sec");
+    }
 }

@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{watch, Mutex as AsyncMutex};
 
 // A failed credential deletion must survive an application restart. The marker
 // contains only the desired logged-out state, never a token or account name.
@@ -78,6 +78,7 @@ pub struct Session {
     pub store: Arc<dyn SecretStore>,
     dir: PathBuf,
     state: Mutex<State>,
+    attempt_tx: watch::Sender<u64>,
     notify: Box<dyn Fn(String, AuthState) + Send + Sync>,
 }
 pub struct ActiveGrant {
@@ -108,9 +109,11 @@ impl Session {
             }
             (status, id, message)
         };
+        let (attempt_tx, _) = watch::channel(0);
         Arc::new(Self {
             store,
             dir,
+            attempt_tx,
             notify: Box::new(notify),
             state: Mutex::new(State {
                 status,
@@ -128,6 +131,7 @@ impl Session {
     }
     fn invalidate(&self, s: &mut State, status: AuthStatus, reset: bool) -> ApiResult<u64> {
         s.attempt += 1;
+        let _ = self.attempt_tx.send(s.attempt);
         s.latest = None;
         let id = s.id.take();
         s.status = status;
@@ -151,11 +155,14 @@ impl Session {
     pub fn retire(&self, status: AuthStatus, reset: bool) -> ApiResult<u64> {
         self.invalidate(&mut self.state.lock().unwrap(), status, reset)
     }
+    pub fn subscribe_attempt(&self) -> watch::Receiver<u64> {
+        self.attempt_tx.subscribe()
+    }
     pub fn replace_client(&self, c: OAuthClientCredentials) -> ApiResult<AuthState> {
         let c = c.validated()?;
         let mut s = self.state.lock().unwrap();
-        self.invalidate(&mut s, AuthStatus::SignedOut, false)?;
         self.store.save_client_credentials(&c)?;
+        self.invalidate(&mut s, AuthStatus::SignedOut, false)?;
         Ok(s.auth())
     }
     pub fn activate(&self, n: u64, t: &OAuthTokens) -> ApiResult<AuthState> {
@@ -338,6 +345,40 @@ mod tests {
             }).unwrap();
             assert_eq!(start().status().session_id.as_deref(), Some("new"));
         }
+    }
+    #[test]
+    fn failed_client_save_preserves_existing_auth_status() {
+        let valid = OAuthClientCredentials {
+            client_id: "123-example.apps.googleusercontent.com".into(),
+            client_secret: "secret".into(),
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(InMemorySecretStore::default());
+        let session = Session::new(store.clone(), dir.path().into(), |_, _| {});
+        assert_eq!(session.status().status, AuthStatus::NeedsCredentials);
+        *store.fail.lock().unwrap() = Some("oauth_client");
+        assert!(session.replace_client(valid.clone()).is_err());
+        assert_eq!(session.status().status, AuthStatus::NeedsCredentials);
+
+        *store.fail.lock().unwrap() = None;
+        session.replace_client(valid.clone()).unwrap();
+        let n = session.retire(AuthStatus::SignedOut, false).unwrap();
+        session
+            .activate(
+                n,
+                &OAuthTokens {
+                    access_token: "tok".into(),
+                    refresh_token: None,
+                    session_id: "active".into(),
+                    expires_at_epoch: 123,
+                },
+            )
+            .unwrap();
+        *store.fail.lock().unwrap() = Some("oauth_client");
+        assert!(session.replace_client(valid).is_err());
+        assert_eq!(session.status().status, AuthStatus::SignedIn);
+        assert_eq!(session.status().session_id.as_deref(), Some("active"));
     }
     #[test]
     fn stale_views_and_retired_logins_never_commit() {

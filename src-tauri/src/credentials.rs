@@ -172,7 +172,7 @@ impl Entries for KeyringSecretStore {
 #[derive(Default)]
 pub struct InMemorySecretStore {
     data: Mutex<std::collections::HashMap<String, Vec<u8>>>,
-    fail: Mutex<Option<&'static str>>,
+    pub(crate) fail: Mutex<Option<&'static str>>,
     pub refuse_delete: std::sync::atomic::AtomicBool,
 }
 #[cfg(test)]
