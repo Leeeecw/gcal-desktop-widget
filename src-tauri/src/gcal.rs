@@ -64,39 +64,56 @@ fn encode_local<Tz: TimeZone>(zone: &Tz, wall: NaiveDateTime) -> Result<String, 
         }
     }
 }
-fn boundary<T: TimeZone>(e: &EventEndpoint, end: bool, zone: &T) -> ApiResult<Value> {
+fn boundary<T: TimeZone>(e: &EventEndpoint, end: bool, patch: bool, zone: &T) -> ApiResult<Value> {
     let error = || ApiErrorPayload::api("날짜와 시간을 확인해 주세요.");
     let date = e.date.parse::<NaiveDate>().map_err(|_| error())?;
     if let Some(s) = &e.time {
         let t = NaiveTime::parse_from_str(s, "%H:%M:%S%.f").map_err(|_| error())?;
-        Ok(json!({"dateTime":encode_local(zone,date.and_time(t)).map_err(ApiErrorPayload::api)?}))
+        let dt = encode_local(zone, date.and_time(t)).map_err(ApiErrorPayload::api)?;
+        // PATCH merges start/end objects; explicitly clear date when switching from all-day.
+        Ok(if patch {
+            json!({"dateTime": dt, "date": null})
+        } else {
+            json!({"dateTime": dt})
+        })
     } else {
-        Ok(json!({"date":if end{date.succ_opt().ok_or_else(error)?}else{date}.to_string()}))
+        let day = if end { date.succ_opt().ok_or_else(error)? } else { date }.to_string();
+        Ok(if patch {
+            json!({"date": day, "dateTime": null, "timeZone": null})
+        } else {
+            json!({"date": day})
+        })
     }
 }
 pub fn model_input_to_google_body(e: &EventInput) -> ApiResult<Value> {
     if !e.all_day && (e.start_time.is_none() || e.end_time.is_none()) {
         return Err(ApiErrorPayload::api("시작과 종료 시간을 입력해 주세요."));
     }
-    model_patch_to_google_body(&EventPatch {
-        title: Some(e.title.clone()),
-        memo: Some(e.memo.clone()),
-        color_id: e.color_id.clone().map(Some),
-        start: Some(EventEndpoint {
-            date: e.start_date.clone(),
-            time: if e.all_day {
-                None
-            } else {
-                e.start_time.clone()
-            },
-        }),
-        end: Some(EventEndpoint {
-            date: e.end_date.clone(),
-            time: if e.all_day { None } else { e.end_time.clone() },
-        }),
-    })
+    build_body(
+        &EventPatch {
+            title: Some(e.title.clone()),
+            memo: Some(e.memo.clone()),
+            color_id: e.color_id.clone().map(Some),
+            start: Some(EventEndpoint {
+                date: e.start_date.clone(),
+                time: if e.all_day {
+                    None
+                } else {
+                    e.start_time.clone()
+                },
+            }),
+            end: Some(EventEndpoint {
+                date: e.end_date.clone(),
+                time: if e.all_day { None } else { e.end_time.clone() },
+            }),
+        },
+        false,
+    )
 }
 pub fn model_patch_to_google_body(e: &EventPatch) -> ApiResult<Value> {
+    build_body(e, true)
+}
+fn build_body(e: &EventPatch, patch: bool) -> ApiResult<Value> {
     let mut b = json!({});
     if let Some(t) = &e.title {
         if t.trim().is_empty() {
@@ -117,10 +134,10 @@ pub fn model_patch_to_google_body(e: &EventPatch) -> ApiResult<Value> {
         b["colorId"] = json!(color);
     }
     if let Some(s) = &e.start {
-        b["start"] = boundary(s, false, &Local)?
+        b["start"] = boundary(s, false, patch, &Local)?
     }
     if let Some(s) = &e.end {
-        b["end"] = boundary(s, true, &Local)?
+        b["end"] = boundary(s, true, patch, &Local)?
     }
     Ok(b)
 }
@@ -320,7 +337,7 @@ mod tests {
     }
     #[test]
     fn dst_gap_fold_and_different_offsets() {
-        let encode = |d, t| boundary(&timed(d, t), false, &New_York);
+        let encode = |d, t| boundary(&timed(d, t), false, false, &New_York);
         assert!(encode("2026-03-08", "02:30:00")
             .unwrap_err()
             .message
@@ -373,6 +390,53 @@ mod tests {
             assert_eq!(edited.color_id.as_deref(), color.as_str());
             update.assert_async().await;
         }
+    }
+    #[test]
+    fn patch_clears_conflicting_start_end_fields_on_type_switch() {
+        let to_timed = model_patch_to_google_body(&EventPatch {
+            start: Some(timed("2026-12-14", "09:00:00")),
+            end: Some(timed("2026-12-14", "10:00:00")),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(to_timed["start"]["date"], Value::Null);
+        assert!(to_timed["start"]["dateTime"].is_string());
+        assert_eq!(to_timed["end"]["date"], Value::Null);
+        assert!(to_timed["end"]["dateTime"].is_string());
+
+        let to_all_day = model_patch_to_google_body(&EventPatch {
+            start: Some(EventEndpoint {
+                date: "2026-12-14".into(),
+                time: None,
+            }),
+            end: Some(EventEndpoint {
+                date: "2026-12-15".into(),
+                time: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            to_all_day,
+            json!({
+                "start": {"date": "2026-12-14", "dateTime": null, "timeZone": null},
+                "end": {"date": "2026-12-16", "dateTime": null, "timeZone": null}
+            })
+        );
+
+        let create_timed = model_input_to_google_body(&EventInput {
+            title: "회의".into(),
+            memo: "".into(),
+            all_day: false,
+            start_date: "2026-12-14".into(),
+            end_date: "2026-12-14".into(),
+            start_time: Some("09:00:00".into()),
+            end_time: Some("10:00:00".into()),
+            color_id: None,
+        })
+        .unwrap();
+        assert!(create_timed["start"].get("date").is_none());
+        assert!(create_timed["end"].get("date").is_none());
     }
     #[test]
     fn unedited_colors_are_omitted_and_invalid_writes_rejected() {
