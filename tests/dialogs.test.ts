@@ -300,3 +300,29 @@ it('routes invalid_credentials login failure to the setup dialog', async () => {
   get('#action').click()
   expect(get('dialog[open] #forget')).toBeTruthy()
 })
+it('preserves calendar cell DOM and keyboard focus when a refresh returns unchanged events', async () => {
+  await import('../src/main')
+  await tick()
+  const cell = get(day)
+  cell.focus()
+  expect(document.activeElement).toBe(cell)
+  get('#refresh').click()
+  await tick()
+  expect(get(day)).toBe(cell)
+  expect(document.activeElement).toBe(cell)
+})
+it('updates the today highlight after midnight even when signed out', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date(2026, 11, 13, 23, 59, 30))
+    bridge.auth.mockResolvedValue({ status: 'signed_out' })
+    await import('../src/main')
+    await vi.advanceTimersByTimeAsync(20)
+    expect(get('[data-date="2026-12-13"]').classList.contains('now')).toBe(true)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(get('[data-date="2026-12-13"]').classList.contains('now')).toBe(false)
+    expect(get('[data-date="2026-12-14"]').classList.contains('now')).toBe(true)
+  } finally {
+    vi.useRealTimers()
+  }
+})

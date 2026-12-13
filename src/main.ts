@@ -28,6 +28,7 @@ let locked = true,
   authOp = 0,
   pending = false,
   notice: { text: string; kind: 'dismiss' | 'login' | 'setup' } | null = null,
+  renderedDay = today(),
   timer: number | undefined
 const monthView = new MonthView(openDate, (e) => editor(sync, e.startDate, e))
 const sync = new SyncState(api, render, () => {
@@ -37,6 +38,7 @@ const sync = new SyncState(api, render, () => {
 const banner = document.querySelector('aside')!
 const action = byId('action')
 function render() {
+  renderedDay = today()
   refreshDialog()
   const signed = !!sync.auth.sessionId
   monthView.render(selected.year, selected.month, sync.events)
@@ -206,6 +208,9 @@ function warn(text: string) {
 }
 async function boot() {
   render()
+  window.setInterval(() => {
+    if (today() !== renderedDay) render()
+  }, 60000)
   if (!native) return
   await Promise.all([
     on('refresh', refresh),

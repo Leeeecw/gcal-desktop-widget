@@ -45,6 +45,9 @@ export class MonthView {
   private host = document.querySelector<HTMLElement>('#grid')!
   private frame = 0
   private lanes = ''
+  private rendered = ''
+  private lastEvents: CalendarEvent[] | null = null
+  private lastSnapshot = ''
   private paint: (lanes: number[]) => void = () => {}
   constructor(
     private openDay: (date: string, events: CalendarEvent[]) => void,
@@ -74,7 +77,18 @@ export class MonthView {
     })
   }
   render(year: number, month: number, events: CalendarEvent[]) {
-    const grid = buildMonthGrid(year, month, formatLocalDate(new Date()))
+    const todayStr = formatLocalDate(new Date())
+    const key = year + '-' + month + ':' + todayStr
+    if (this.rendered === key && this.lastEvents === events) return
+    const snapshot = JSON.stringify(events)
+    if (this.rendered === key && this.lastSnapshot === snapshot) {
+      this.lastEvents = events
+      return
+    }
+    this.rendered = key
+    this.lastEvents = events
+    this.lastSnapshot = snapshot
+    const grid = buildMonthGrid(year, month, todayStr)
     byId('monthPicker').textContent = year + '년 ' + month + '월'
     this.host.style.gridTemplateRows =
       'repeat(' + grid.weeks.length + ',minmax(var(--reserved),1fr))'
