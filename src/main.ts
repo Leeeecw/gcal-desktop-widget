@@ -27,7 +27,7 @@ let locked = true,
   started = false,
   authOp = 0,
   pending = false,
-  notice = '',
+  notice: { text: string; kind: 'dismiss' | 'login' | 'setup' } | null = null,
   timer: number | undefined
 const monthView = new MonthView(openDate, (e) => editor(sync, e.startDate, e))
 const sync = new SyncState(api, render, () => {
@@ -53,14 +53,25 @@ function render() {
     label = '취소'
     handler = () => leave(false, false)
   } else if (notice) {
-    text = notice
-    if (started && sync.auth.status === 'signed_out') {
+    text = notice.text
+    if (notice.kind === 'setup') {
+      label = '설정'
+      handler = () => {
+        notice = null
+        render()
+        showSetup()
+      }
+    } else if (
+      notice.kind === 'login' &&
+      started &&
+      sync.auth.status === 'signed_out'
+    ) {
       label = '다시 로그인'
       handler = connect
     } else {
       label = '닫기'
       handler = () => {
-        notice = ''
+        notice = null
         render()
       }
     }
@@ -90,7 +101,7 @@ function load(reason: 'timer' | 'normal' = 'normal') {
 }
 function refresh() {
   if (sync.auth.sessionId) {
-    notice = ''
+    notice = null
     load()
   } else showSetup()
 }
@@ -120,7 +131,10 @@ function openDate(date: string, events: CalendarEvent[]) {
 }
 function apply(auth: AuthState) {
   pending = false
-  notice = auth.status === 'expired' ? (auth.message ?? '') : ''
+  notice =
+    auth.status === 'expired' && auth.message
+      ? { text: auth.message, kind: 'dismiss' }
+      : null
   started = true
   sync.setAuth(auth)
   if (auth.status === 'signed_in' && auth.sessionId) {
@@ -150,7 +164,7 @@ async function leave(reset: boolean, reopen = true) {
     if (reopen) showSetup()
   } catch (e) {
     if (op === authOp) {
-      notice = asError(e).message
+      notice = { text: asError(e).message, kind: 'dismiss' }
       render()
     }
   }
@@ -167,7 +181,11 @@ async function connect() {
   } catch (e) {
     if (op === authOp) {
       pending = false
-      notice = asError(e).message
+      const err = asError(e)
+      notice = {
+        text: err.message,
+        kind: err.kind === 'invalid_credentials' ? 'setup' : 'login',
+      }
       render()
     }
   }
@@ -183,7 +201,7 @@ function lockState(value: boolean) {
     el.toggleAttribute('data-tauri-drag-region', !locked)
 }
 function warn(text: string) {
-  notice = text
+  notice = { text, kind: 'dismiss' }
   render()
 }
 async function boot() {

@@ -271,3 +271,32 @@ it.each([
     )
   },
 )
+it('dismisses generic warnings while signed out instead of looping into login', async () => {
+  bridge.auth.mockResolvedValue({ status: 'signed_out' })
+  const { on } = await import('../src/api/bridge')
+  await import('../src/main')
+  await tick()
+  const warning = vi
+    .mocked(on)
+    .mock.calls.find(([name]) => name === 'warning')?.[1]
+  expect(warning).toBeTypeOf('function')
+  warning?.('자동 실행 설정을 저장할 수 없습니다.')
+  expect(get('#action').textContent).toBe('닫기')
+  get('#action').click()
+  expect(get('#action').textContent).toBe('Google로 로그인')
+  expect(bridge.login).not.toHaveBeenCalled()
+})
+it('routes invalid_credentials login failure to the setup dialog', async () => {
+  bridge.auth.mockResolvedValue({ status: 'signed_out' })
+  bridge.login.mockRejectedValue({
+    kind: 'invalid_credentials',
+    message: '데스크톱 앱 인증 정보를 확인해 주세요.',
+  })
+  await import('../src/main')
+  await tick()
+  get('#action').click()
+  await tick()
+  expect(get('#action').textContent).toBe('설정')
+  get('#action').click()
+  expect(get('dialog[open] #forget')).toBeTruthy()
+})
