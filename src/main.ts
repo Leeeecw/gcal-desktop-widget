@@ -149,10 +149,10 @@ function showSetup() {
   setupModal(sync.auth, {
     connect,
     leave,
-    accepted: (a) => {
+    accepted: (a, reopen = true) => {
       authOp++
       apply(a)
-      showSetup()
+      if (reopen) showSetup()
     },
   })
 }

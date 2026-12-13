@@ -14,6 +14,10 @@ const bridge = vi.hoisted(() => ({
   login: vi.fn(),
   prefs: vi.fn(),
   remove: vi.fn(),
+  save: vi.fn(),
+  pick: vi.fn(),
+  importFile: vi.fn(),
+  logout: vi.fn(),
 }))
 vi.mock('../src/api/bridge', () => ({ api: bridge, native: true, on: vi.fn() }))
 const date = formatLocalDate(new Date()).slice(0, 7) + '-15'
@@ -325,4 +329,51 @@ it('updates the today highlight after midnight even when signed out', async () =
   } finally {
     vi.useRealTimers()
   }
+})
+it('locks the setup dialog while saving credentials and reconciles auth state', async () => {
+  let resolve!: (a: unknown) => void
+  bridge.auth.mockResolvedValue({ status: 'needs_credentials' })
+  bridge.save.mockImplementation(
+    () =>
+      new Promise((r) => {
+        resolve = r
+      }),
+  )
+  await import('../src/main')
+  await tick()
+  expect(get('dialog[open]')).toBeTruthy()
+  ;(document.getElementById('client') as HTMLInputElement).value =
+    '123-example.apps.googleusercontent.com'
+  ;(document.getElementById('secret') as HTMLInputElement).value = 'secret'
+  get('details form button[type="submit"]').click()
+  const blocked = get('#cancel').disabled && get('#pick').disabled
+  get('dialog').dispatchEvent(new Event('cancel', { cancelable: true }))
+  const stayedOpen = !!get('dialog[open]')
+  resolve({ status: 'signed_out' })
+  await tick()
+  expect(blocked).toBe(true)
+  expect(stayedOpen).toBe(true)
+  expect(bridge.save).toHaveBeenCalledWith(
+    '123-example.apps.googleusercontent.com',
+    'secret',
+  )
+  expect(get('#login').hidden).toBe(false)
+})
+it('imports a JSON credential file and requires two clicks to reset credentials', async () => {
+  bridge.auth.mockResolvedValue({ status: 'needs_credentials' })
+  bridge.pick.mockResolvedValue('C:\\client_secret.json')
+  bridge.importFile.mockResolvedValue({ status: 'signed_out' })
+  bridge.logout.mockResolvedValue({ status: 'needs_credentials' })
+  await import('../src/main')
+  await tick()
+  get('#pick').click()
+  await tick()
+  expect(bridge.importFile).toHaveBeenCalledWith('C:\\client_secret.json')
+  expect(get('#forget').hidden).toBe(false)
+  get('#forget').click()
+  expect(get('#forget').textContent).toBe('초기화 확인')
+  expect(bridge.logout).not.toHaveBeenCalled()
+  get('#forget').click()
+  await tick()
+  expect(bridge.logout).toHaveBeenCalledWith(true)
 })

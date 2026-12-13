@@ -6,7 +6,7 @@ import { byId } from './monthView'
 interface Actions {
   connect: () => void
   leave: (reset: boolean) => void
-  accepted: (auth: AuthState) => void
+  accepted: (auth: AuthState, reopen?: boolean) => void
 }
 export function setupModal(auth: AuthState, actions: Actions) {
   template('setup')
@@ -37,19 +37,37 @@ export function setupModal(auth: AuthState, actions: Actions) {
     info.textContent = '저장된 인증 정보로 로그인할 수 있습니다.'
   if (auth.message) info.textContent = auth.message
   let busy = false
+  const cancel = byId('cancel'),
+    pick = byId('pick'),
+    saveBtn = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  const setBusy = (value: boolean) => {
+    busy = value
+    if (value) dialog.dataset.saving = 'true'
+    else delete dialog.dataset.saving
+    pick.disabled =
+      saveBtn.disabled =
+      cancel.disabled =
+      forget.disabled =
+      login.disabled =
+        value
+    for (const el of form.querySelectorAll<HTMLInputElement>('input'))
+      el.disabled = value
+  }
   async function submit(fn: () => Promise<AuthState | undefined>) {
     if (busy) return
-    busy = true
+    setBusy(true)
+    let accepted: AuthState | undefined
     try {
-      const a = await fn()
-      if (a && form.isConnected) actions.accepted(a)
+      accepted = await fn()
     } catch (e) {
-      info.textContent = asError(e).message
+      if (form.isConnected) info.textContent = asError(e).message
     } finally {
-      busy = false
+      if (form.isConnected) setBusy(false)
+      else delete dialog.dataset.saving
     }
+    if (accepted) actions.accepted(accepted, form.isConnected)
   }
-  byId('pick').onclick = () =>
+  pick.onclick = () =>
     void submit(async () => {
       const path = await api.pick()
       if (typeof path === 'string' && form.isConnected)
