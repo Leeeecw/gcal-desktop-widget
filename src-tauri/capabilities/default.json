@@ -18,7 +18,6 @@
           "url": "https://www.google.com/calendar/*"
         }
       ]
-    },
-    "autostart:default"
+    }
   ]
 }

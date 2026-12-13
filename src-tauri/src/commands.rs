@@ -143,10 +143,6 @@ pub fn get_window_prefs(window: WebviewWindow) -> WindowPrefs {
 pub fn set_window_locked(window: WebviewWindow, locked: bool) -> ApiResult<WindowPrefs> {
     desktop::set_lock(&window, locked)
 }
-#[tauri::command]
-pub fn restore_widget(window: WebviewWindow) {
-    desktop::restore_desktop_widget(&window)
-}
 #[cfg(test)]
 mod tests {
     use super::*;

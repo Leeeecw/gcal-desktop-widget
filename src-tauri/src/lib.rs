@@ -193,8 +193,7 @@ pub fn run() {
             update_event,
             delete_event,
             get_window_prefs,
-            set_window_locked,
-            restore_widget
+            set_window_locked
         ])
         .run(tauri::generate_context!())
         .expect("캘린더를 시작할 수 없습니다.");

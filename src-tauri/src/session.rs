@@ -62,7 +62,6 @@ impl State {
             status: self.status.clone(),
             session_id: self.id.clone(),
             last_request_id: self.id.as_ref().map(|_| self.counter),
-            email: None,
             message: self.message.clone(),
         }
     }

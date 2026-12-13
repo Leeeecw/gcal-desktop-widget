@@ -52,7 +52,6 @@ export interface AuthState {
   status: AuthStatus
   sessionId?: string
   lastRequestId?: number
-  email?: string
   message?: string
 }
 

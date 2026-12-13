@@ -92,8 +92,6 @@ pub struct AuthState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_request_id: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub email: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
 
