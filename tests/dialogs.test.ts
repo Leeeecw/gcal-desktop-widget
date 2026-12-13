@@ -482,3 +482,25 @@ it('blocks update installation while an event save is pending and recovers on in
   expect(get('aside span').textContent).toContain('v0.2.0')
   expect(get('#action').textContent).toBe('업데이트')
 })
+it('promotes an in-flight startup update check when the user manually checks from the tray', async () => {
+  let resolveCheck!: (v: unknown) => void
+  bridge.checkUpdate.mockImplementation(
+    () =>
+      new Promise((r) => {
+        resolveCheck = r
+      }),
+  )
+  const { on } = await import('../src/api/bridge')
+  await import('../src/main')
+  await tick()
+  const triggerCheck = vi
+    .mocked(on)
+    .mock.calls.find(([name]) => name === 'check-update')?.[1]
+  expect(triggerCheck).toBeTypeOf('function')
+  triggerCheck?.(undefined)
+  resolveCheck(null)
+  await tick()
+  expect(bridge.checkUpdate).toHaveBeenCalledTimes(1)
+  expect(get('aside').hidden).toBe(false)
+  expect(get('aside span').textContent).toContain('최신 버전')
+})

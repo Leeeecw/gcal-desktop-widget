@@ -36,9 +36,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Regenerate Cargo.lock
+      - name: Refresh Cargo.lock for new dependencies
         if: github.event_name == 'workflow_dispatch' && inputs.update_lockfile
-        run: cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
+        shell: pwsh
+        run: cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 > $null
       - run: cargo metadata --manifest-path src-tauri/Cargo.toml --no-deps --format-version 1
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --lib --bin gcal-desktop-widget
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml

@@ -12,6 +12,16 @@ pub fn is_configured_pubkey(pubkey: &str) -> bool {
     !pubkey.trim().is_empty()
 }
 
+pub fn configured_pubkey(app: &tauri::AppHandle) -> &str {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|v| v.get("pubkey"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+}
+
 fn is_network_error_message(msg: &str) -> bool {
     let lower = msg.to_ascii_lowercase();
     lower.contains("error sending request")
@@ -71,15 +81,7 @@ impl UpdateManager {
 
     pub async fn check(&self, app: &tauri::AppHandle) -> ApiResult<Option<UpdateInfo>> {
         let _guard = self.try_acquire()?;
-        let pubkey = app
-            .config()
-            .plugins
-            .0
-            .get("updater")
-            .and_then(|v| v.get("pubkey"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if !is_configured_pubkey(pubkey) {
+        if !is_configured_pubkey(configured_pubkey(app)) {
             return Err(ApiErrorPayload::api(
                 "업데이트 서명 키가 설정되지 않았습니다.",
             ));
@@ -190,7 +192,7 @@ impl ProgressTracker {
                 self.last_bytes = self.downloaded;
                 Some(UpdateProgress {
                     downloaded: self.downloaded,
-                    total,
+                    total: None,
                     percent: None,
                 })
             }
@@ -271,6 +273,14 @@ mod tests {
 
         let mut zero_total = ProgressTracker::new();
         assert_eq!(zero_total.advance(100, Some(0)), None);
+        assert_eq!(
+            zero_total.advance(262_144, Some(0)),
+            Some(UpdateProgress {
+                downloaded: 262_244,
+                total: None,
+                percent: None,
+            })
+        );
     }
 
     #[test]

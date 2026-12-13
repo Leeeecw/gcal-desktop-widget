@@ -37,6 +37,7 @@ let locked = true,
   updating = false,
   updateProgress: UpdateProgress | null = null,
   checkingUpdate = false,
+  manualCheck = false,
   renderedDay = today(),
   timer: number | undefined
 const monthView = new MonthView(openDate, (e) => editor(sync, e.startDate, e))
@@ -225,24 +226,30 @@ function warn(text: string) {
   render()
 }
 async function checkForUpdate(manual: boolean) {
-  if (!native || updating || checkingUpdate) return
+  if (!native || updating) return
+  if (checkingUpdate) {
+    if (manual) manualCheck = true
+    return
+  }
   checkingUpdate = true
+  manualCheck = manual
   try {
     const prev = availableUpdate
     const info = await api.checkUpdate()
     availableUpdate = info
     if (info) {
-      if (manual) notice = null
+      if (manualCheck) notice = null
       render()
-    } else if (manual) {
+    } else if (manualCheck) {
       warn('최신 버전을 사용 중입니다.')
     } else if (prev) {
       render()
     }
   } catch (e) {
-    if (manual) warn(asError(e).message)
+    if (manualCheck) warn(asError(e).message)
   } finally {
     checkingUpdate = false
+    manualCheck = false
   }
 }
 async function runUpdate() {

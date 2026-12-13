@@ -41,6 +41,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             serde_json::json!({"retiredId":id,"auth":state}),
         );
     });
+    if updater::is_configured_pubkey(updater::configured_pubkey(app.handle())) {
+        app.handle()
+            .plugin(tauri_plugin_updater::Builder::new().build())?;
+    }
     let needs_login = auth.status().status != models::AuthStatus::SignedIn;
     app.manage(Backend {
         auth,
@@ -187,7 +191,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
             get_auth_status,
