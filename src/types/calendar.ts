@@ -73,3 +73,15 @@ export interface ApiErrorPayload {
   kind: AppErrorKind
   message: string
 }
+
+export interface UpdateInfo {
+  version: string
+  currentVersion: string
+  notes?: string
+}
+
+export interface UpdateProgress {
+  downloaded: number
+  total?: number
+  percent?: number
+}

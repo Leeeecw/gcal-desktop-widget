@@ -120,6 +120,25 @@ pub struct ApiErrorPayload {
     pub message: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub version: String,
+    pub current_version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgress {
+    pub downloaded: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+}
+
 pub type ApiResult<T> = Result<T, ApiErrorPayload>;
 impl ApiErrorPayload {
     pub fn new(kind: AppErrorKind, message: &str) -> Self {
@@ -180,6 +199,14 @@ mod tests {
         assert_eq!(
             json!(from_value::<CalendarEvent>(f["event"].clone()).unwrap()),
             f["event"]
+        );
+        assert_eq!(
+            json!(from_value::<UpdateInfo>(f["updateInfo"].clone()).unwrap()),
+            f["updateInfo"]
+        );
+        assert_eq!(
+            json!(from_value::<UpdateProgress>(f["updateProgress"].clone()).unwrap()),
+            f["updateProgress"]
         );
     }
 }

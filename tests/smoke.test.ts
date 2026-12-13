@@ -4,6 +4,8 @@ import type {
   AuthState,
   AppErrorKind,
   CalendarEvent,
+  UpdateInfo,
+  UpdateProgress,
 } from '../src/types/calendar'
 it('keeps IPC enum casing and omits absent fields', () => {
   const statuses: AuthState['status'][] = [
@@ -24,4 +26,12 @@ it('keeps IPC enum casing and omits absent fields', () => {
   const sample: CalendarEvent = f.event
   expect(sample.startDate).toBe('2026-12-12')
   expect(sample).not.toHaveProperty('endTime')
+  const updateInfo: UpdateInfo = f.updateInfo
+  expect(updateInfo.version).toBe('0.2.0')
+  expect(updateInfo.currentVersion).toBe('0.1.2')
+  expect(updateInfo).not.toHaveProperty('notes')
+  const updateProgress: UpdateProgress = f.updateProgress
+  expect(updateProgress.downloaded).toBe(1024)
+  expect(updateProgress).not.toHaveProperty('total')
+  expect(updateProgress).not.toHaveProperty('percent')
 })

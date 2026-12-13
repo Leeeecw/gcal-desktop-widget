@@ -24,5 +24,12 @@
     "endDate": "2026-12-12",
     "memo": "",
     "isRecurringInstance": false
+  },
+  "updateInfo": {
+    "version": "0.2.0",
+    "currentVersion": "0.1.2"
+  },
+  "updateProgress": {
+    "downloaded": 1024
   }
 }

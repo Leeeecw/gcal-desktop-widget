@@ -5,6 +5,7 @@ pub mod gcal;
 pub mod models;
 pub mod oauth;
 pub mod session;
+pub mod updater;
 pub mod win_desktop;
 
 use commands::*;
