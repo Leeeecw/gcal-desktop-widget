@@ -45,11 +45,13 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Backend {
         auth,
         google: gcal::GcalClient::new("https://www.googleapis.com/calendar/v3", oauth::TOKEN_URL),
+        updater: updater::UpdateManager::new(),
     });
     let item = |id: &str, label: &str| MenuItem::with_id(app, id, label, true, None::<&str>);
     let restore = item("restore", "표시/복구")?;
     let lock = CheckMenuItem::with_id(app, "lock", "위치 잠금", true, saved.locked, None::<&str>)?;
     let refresh = item("refresh", "지금 새로고침")?;
+    let update = item("update", "업데이트 확인")?;
     let autostart = CheckMenuItem::with_id(
         app,
         "autostart",
@@ -61,7 +63,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let login = item("login", "Google 로그인 / 계정")?;
     let setup = item("setup", "인증 설정")?;
     let exit = item("exit", "종료")?;
-    let menu = Menu::with_items(app, &[&restore, &login, &lock, &refresh, &autostart, &setup, &exit])?;
+    let menu = Menu::with_items(app, &[&restore, &login, &lock, &refresh, &update, &autostart, &setup, &exit])?;
     app.manage(desktop::Desktop::new(saved, dir, lock));
     let icon = app
         .default_window_icon()
@@ -83,6 +85,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 "refresh" => {
                     let _ = w.emit("widget://refresh", ());
+                }
+                "update" => {
+                    desktop::reveal(&w, false);
+                    let _ = w.emit("widget://check-update", ());
                 }
                 "autostart" => {
                     let launch = app.autolaunch();
@@ -181,6 +187,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(setup)
         .invoke_handler(tauri::generate_handler![
             get_auth_status,
@@ -194,7 +201,9 @@ pub fn run() {
             update_event,
             delete_event,
             get_window_prefs,
-            set_window_locked
+            set_window_locked,
+            check_update,
+            install_update
         ])
         .run(tauri::generate_context!())
         .expect("캘린더를 시작할 수 없습니다.");

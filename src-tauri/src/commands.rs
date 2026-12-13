@@ -8,6 +8,7 @@ use tauri_plugin_opener::OpenerExt;
 pub struct Backend {
     pub auth: Arc<Session>,
     pub google: GcalClient,
+    pub updater: crate::updater::UpdateManager,
 }
 #[tauri::command]
 pub fn get_auth_status(state: State<'_, Backend>) -> AuthState {
@@ -142,6 +143,20 @@ pub fn get_window_prefs(window: WebviewWindow) -> WindowPrefs {
 #[tauri::command]
 pub fn set_window_locked(window: WebviewWindow, locked: bool) -> ApiResult<WindowPrefs> {
     desktop::set_lock(&window, locked)
+}
+#[tauri::command]
+pub async fn check_update(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+) -> ApiResult<Option<UpdateInfo>> {
+    state.updater.check(&app).await
+}
+#[tauri::command]
+pub async fn install_update(
+    window: WebviewWindow,
+    state: State<'_, Backend>,
+) -> ApiResult<()> {
+    state.updater.install(&window).await
 }
 #[cfg(test)]
 mod tests {
