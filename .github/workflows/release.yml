@@ -1,0 +1,123 @@
+name: Release
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish release immediately instead of creating a draft'
+        type: boolean
+        default: false
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+      - name: Verify required application icons
+        shell: pwsh
+        run: |
+          foreach ($file in @('src-tauri/icons/icon.ico', 'src-tauri/icons/icon.png')) {
+            if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-Item -LiteralPath $file).Length -eq 0) {
+              throw "Required icon missing or empty: $file"
+            }
+          }
+      - name: Validate updater signing keys
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw 'TAURI_SIGNING_PRIVATE_KEY secret is missing or empty.'
+          }
+          $conf = Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          if ([string]::IsNullOrWhiteSpace($conf.plugins.updater.pubkey)) {
+            throw 'plugins.updater.pubkey in src-tauri/tauri.conf.json is missing or empty.'
+          }
+      - name: Validate SemVer version parity
+        shell: pwsh
+        run: |
+          $pkg = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+          $conf = (Get-Content -LiteralPath 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+          $cargoRaw = Get-Content -LiteralPath 'src-tauri/Cargo.toml' -Raw
+          $pkgSection = ($cargoRaw -split '(?m)^(?=\[)' | Where-Object { $_ -match '^\[package\]' } | Select-Object -First 1)
+          if (-not $pkgSection -or $pkgSection -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw 'Could not parse [package] version from src-tauri/Cargo.toml'
+          }
+          $cargo = $Matches[1]
+          if ($pkg -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+            throw "Invalid SemVer version in package.json: $pkg"
+          }
+          if ($pkg -ne $conf -or $pkg -ne $cargo) {
+            throw "Version mismatch: package.json=$pkg, tauri.conf.json=$conf, Cargo.toml=$cargo"
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_NAME -ne "v$pkg") {
+            throw "Tag $env:GITHUB_REF_NAME does not match version v$pkg"
+          }
+          Write-Output "Verified SemVer version $pkg"
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build and publish signed release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          args: --config src-tauri/tauri.release.conf.json
+          tagName: v__VERSION__
+          releaseName: 'GCal Desktop Widget v__VERSION__'
+          releaseDraft: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish }}
+          prerelease: false
+      - name: Verify release binaries and updater signatures
+        shell: pwsh
+        run: |
+          $release = 'src-tauri/target/release'
+          $app = Get-Item -LiteralPath "$release/gcal-desktop-widget.exe" -ErrorAction Stop
+          $installers = @(Get-ChildItem -LiteralPath "$release/bundle/nsis" -Filter '*.exe' -File -ErrorAction Stop)
+          $sigs = @(Get-ChildItem -LiteralPath "$release/bundle/nsis" -Filter '*.exe.sig' -File -ErrorAction Stop)
+          if ($app.Length -eq 0 -or $installers.Count -eq 0 -or ($installers | Where-Object { $_.Length -eq 0 })) {
+            throw 'The application or NSIS installer is missing or empty.'
+          }
+          if ($sigs.Count -eq 0 -or ($sigs | Where-Object { $_.Length -eq 0 })) {
+            throw 'The NSIS updater signature (.exe.sig) is missing or empty.'
+          }
+      - name: Verify a silent NSIS installation on the disposable runner
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $installer = Get-ChildItem -LiteralPath src-tauri/target/release/bundle/nsis -Filter '*.exe' | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'GCalInstall'
+          $p = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$dest" -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode -ne 0) { throw "NSIS exit code $($p.ExitCode)" }
+          $installed = Join-Path $dest 'gcal-desktop-widget.exe'
+          $portable = 'src-tauri/target/release/gcal-desktop-widget.exe'
+          # Tauri packages an NSS-tagged copy, then restores the standalone UNK binary.
+          # Compute the expected digest in memory without changing either file.
+          $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $portable).ProviderPath)
+          $ascii = [Text.Encoding]::ASCII
+          $tag = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+          $pos = $ascii.GetString($bytes).IndexOf($tag, [StringComparison]::Ordinal)
+          if ($pos -lt 0) { throw 'Missing standalone Tauri bundle type' }
+          $ascii.GetBytes('__TAURI_BUNDLE_TYPE_VAR_NSS').CopyTo($bytes, $pos)
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          try {
+            $expected = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+          } finally { $sha.Dispose() }
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $installed).Hash
+          if ($actual -ne $expected) { throw 'Unexpected changes in the installed app' }
+          Write-Output "NSIS payload matches the release with its expected bundle type. SHA256 $actual"

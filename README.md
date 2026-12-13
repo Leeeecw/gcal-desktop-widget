@@ -6,6 +6,7 @@ Windows 10·11 x64용 Google 캘린더 위젯입니다. 기본 캘린더 하나�
 
 - 설치하려면 `windows-installer` 압축 안의 `*-setup.exe`를 실행하세요. 설치 없이 쓰려면 `windows-exe` 안의 `gcal-desktop-widget.exe`만 원하는 폴더에 두고 실행하세요. 두 파일 중 하나만 선택하세요.
 - [GitHub Actions의 Windows 작업](https://github.com/Leeeecw/gcal-desktop-widget/actions/workflows/windows-build.yml)에서 최신 소스와 일치하는 성공한 빌드를 선택하고 **Artifacts**에서 받습니다. 개인용 서명 없는 빌드입니다. WebView2 런타임이 필요합니다.
+- 서명된 GitHub Releases의 NSIS 설치판(`*-setup.exe`)은 시작할 때 새 버전을 자동으로 확인하며, 트레이 메뉴의 **업데이트 확인**으로 수동 확인할 수도 있습니다. 새 버전이 있으면 상단 배너의 **업데이트**로 내려받아 설치합니다(포터블 `gcal-desktop-widget.exe` 및 서명 키가 없는 개발용 빌드 제외).
 - 바탕화면에서 위젯을 찾기 어려우면 알림 영역의 흑백 달력 아이콘을 클릭하세요. 우클릭 후 **표시/복구**를 선택하거나 실행 파일을 한 번 더 열어도 됩니다. 다른 창으로 전환하면 위젯이 다시 뒤로 갑니다.
 - 상단의 연·월과 **오늘** 사이 빈 곳을 잡아 이동하고 가장자리나 모서리를 끌어 크기를 바꿉니다. 자물쇠를 누르면 위치와 크기가 잠깁니다. 자동 실행과 종료는 트레이 메뉴에 있습니다.
 
@@ -44,3 +45,12 @@ WSL Ubuntu에서 `npm ci`, `npm test`, `npm run build`를 차례로 실행합니
 GitHub Actions의 `windows-latest`에서 Rust stable로 MSVC 디버그 빌드, Rust 테스트, Tauri 릴리스와 NSIS 설치 검사를 수행합니다. 작업 브랜치 또는 main으로 푸시하거나 Windows 워크플로를 수동 실행하면 됩니다. Google 인증 파일이나 저장소 시크릿은 필요 없습니다.
 
 수동 Windows 빌드가 필요하다면 [Tauri 준비 사항](https://v2.tauri.app/start/prerequisites/)에 따라 Visual Studio Build Tools의 C++ 데스크톱 개발 도구, Rust MSVC, Node.js와 WebView2를 준비합니다. 루트에서 `npm ci`와 `npm run tauri -- build`를 실행하면 `src-tauri/target/release/`에 실행 파일, 하위 `bundle/nsis/`에 설치 파일이 생깁니다.
+
+### 릴리스 및 자동 업데이트 설정
+
+1. **Ed25519 서명 키 설정(최초 1회)**: `npx tauri signer generate`로 키 쌍을 생성하고, 공개 키는 `src-tauri/tauri.conf.json`의 `plugins.updater.pubkey`에 넣습니다. 개인 키는 GitHub 저장소 Secrets의 `TAURI_SIGNING_PRIVATE_KEY`(비밀번호 설정 시 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 포함)에 등록합니다.
+2. **새 버전 배포**: `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`의 버전을 동일한 SemVer(`X.Y.Z`)로 올리고(의존성 변경 시 `src-tauri/Cargo.lock` 포함) 커밋한 뒤 태그를 푸시합니다. [Release 워크플로](https://github.com/Leeeecw/gcal-desktop-widget/actions/workflows/release.yml)가 서명된 NSIS 설치 파일과 `latest.json`을 GitHub Releases에 업로드합니다(수동 실행 시 `publish`를 끄면 초안으로 생성됩니다).
+
+```bash
+git tag vX.Y.Z && git push origin vX.Y.Z
+```

@@ -3,6 +3,11 @@ on:
   push:
     branches: [main, feat/windows-gcal-widget]
   workflow_dispatch:
+    inputs:
+      update_lockfile:
+        description: 'Regenerate src-tauri/Cargo.lock without --locked and upload as artifact'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -31,9 +36,19 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Regenerate Cargo.lock
+        if: github.event_name == 'workflow_dispatch' && inputs.update_lockfile
+        run: cargo generate-lockfile --manifest-path src-tauri/Cargo.toml
       - run: cargo metadata --manifest-path src-tauri/Cargo.toml --no-deps --format-version 1
       - run: cargo build --locked --manifest-path src-tauri/Cargo.toml --lib --bin gcal-desktop-widget
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Upload regenerated Cargo.lock
+        if: github.event_name == 'workflow_dispatch' && inputs.update_lockfile
+        uses: actions/upload-artifact@v7
+        with:
+          name: cargo-lock
+          path: src-tauri/Cargo.lock
+          if-no-files-found: error
       - run: npm run tauri -- build
       - name: Verify both Windows binaries
         shell: pwsh
