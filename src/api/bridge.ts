@@ -9,6 +9,7 @@ import type {
   WindowPrefs,
   EventPatch,
   EventInput,
+  UpdateInfo,
 } from '../types/calendar'
 import { buildMonthGrid } from '../calendar/grid'
 import { localBoundary } from './syncState'
@@ -47,6 +48,8 @@ export const api = {
     invoke<CalendarEvent>('update_event', { sessionId, eventId, patch }),
   remove: (sessionId: string, eventId: string) =>
     invoke<void>('delete_event', { sessionId, eventId }),
+  checkUpdate: () => invoke<UpdateInfo | null>('check_update'),
+  installUpdate: () => invoke<void>('install_update'),
   series: (link: string) => {
     const url = new URL(link)
     if (

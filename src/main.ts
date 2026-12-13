@@ -1,7 +1,12 @@
 import './styles.css'
 import { native, api, on } from './api/bridge'
 import { SyncState, bannerFor, asError } from './api/syncState'
-import type { AuthState, CalendarEvent } from './types/calendar'
+import type {
+  AuthState,
+  CalendarEvent,
+  UpdateInfo,
+  UpdateProgress,
+} from './types/calendar'
 import { formatLocalDate, two, shiftMonth } from './calendar/grid'
 import { byId, MonthView } from './ui/monthView'
 import {
@@ -28,6 +33,10 @@ let locked = true,
   authOp = 0,
   pending = false,
   notice: { text: string; kind: 'dismiss' | 'login' | 'setup' } | null = null,
+  availableUpdate: UpdateInfo | null = null,
+  updating = false,
+  updateProgress: UpdateProgress | null = null,
+  checkingUpdate = false,
   renderedDay = today(),
   timer: number | undefined
 const monthView = new MonthView(openDate, (e) => editor(sync, e.startDate, e))
@@ -54,6 +63,10 @@ function render() {
     text = '브라우저에서 Google 로그인을 완료해 주세요.'
     label = '취소'
     handler = () => leave(false, false)
+  } else if (updating) {
+    text =
+      '업데이트 다운로드 중...' +
+      (updateProgress?.percent != null ? ` ${updateProgress.percent}%` : '')
   } else if (notice) {
     text = notice.text
     if (notice.kind === 'setup') {
@@ -83,6 +96,10 @@ function render() {
     if (sync.issue?.kind === 'auth_expired') handler = connect
     else if (signed && sync.issue?.kind !== 'invalid_credentials')
       handler = refresh
+  } else if (availableUpdate) {
+    text = `새 버전 v${availableUpdate.version} 사용 가능`
+    label = '업데이트'
+    handler = () => void runUpdate()
   } else if (started && !signed) {
     text = 'Google 캘린더와 일정을 동기화하세요.'
     label =
@@ -94,8 +111,9 @@ function render() {
   span.textContent = text
   span.title = text
   action.hidden = !label
+  action.disabled = !label
   action.textContent = label
-  action.onclick = handler
+  action.onclick = label ? handler : null
 }
 function load(reason: 'timer' | 'normal' = 'normal') {
   if (sync.auth.sessionId) void sync.load(monthKey(), reason)
@@ -206,6 +224,41 @@ function warn(text: string) {
   notice = { text, kind: 'dismiss' }
   render()
 }
+async function checkForUpdate(manual: boolean) {
+  if (!native || updating || checkingUpdate) return
+  checkingUpdate = true
+  try {
+    const prev = availableUpdate
+    const info = await api.checkUpdate()
+    availableUpdate = info
+    if (info) {
+      if (manual) notice = null
+      render()
+    } else if (manual) {
+      warn('최신 버전을 사용 중입니다.')
+    } else if (prev) {
+      render()
+    }
+  } catch (e) {
+    if (manual) warn(asError(e).message)
+  } finally {
+    checkingUpdate = false
+  }
+}
+async function runUpdate() {
+  if (!native || !availableUpdate || updating || pending || dialog.dataset.saving)
+    return
+  updating = true
+  updateProgress = null
+  render()
+  try {
+    await api.installUpdate()
+  } catch (e) {
+    updating = false
+    updateProgress = null
+    warn(asError(e).message)
+  }
+}
 async function boot() {
   render()
   window.setInterval(() => {
@@ -237,6 +290,13 @@ async function boot() {
         }
       },
     ),
+    on('check-update', () => void checkForUpdate(true)),
+    on<UpdateProgress>('update-progress', (p) => {
+      if (updating) {
+        updateProgress = p
+        render()
+      }
+    }),
   ])
   const op = authOp
   const [prefs, auth] = await Promise.all([api.prefs(), api.auth()])
@@ -244,6 +304,7 @@ async function boot() {
   if (op !== authOp) return
   apply(auth)
   if (auth.status === 'needs_credentials') showSetup()
+  void checkForUpdate(false)
 }
 byId('lock').onclick = async () => {
   try {

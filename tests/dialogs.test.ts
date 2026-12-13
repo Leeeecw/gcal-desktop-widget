@@ -18,6 +18,8 @@ const bridge = vi.hoisted(() => ({
   pick: vi.fn(),
   importFile: vi.fn(),
   logout: vi.fn(),
+  checkUpdate: vi.fn(),
+  installUpdate: vi.fn(),
 }))
 vi.mock('../src/api/bridge', () => ({ api: bridge, native: true, on: vi.fn() }))
 const date = formatLocalDate(new Date()).slice(0, 7) + '-15'
@@ -56,6 +58,7 @@ beforeEach(async () => {
   bridge.auth.mockResolvedValue(f.authState)
   bridge.cache.mockResolvedValue(null)
   bridge.live.mockResolvedValue([event])
+  bridge.checkUpdate.mockResolvedValue(null)
 })
 const day = '[data-date="' + date + '"]'
 function doubleClick(selector: string) {
@@ -376,4 +379,106 @@ it('imports a JSON credential file and requires two clicks to reset credentials'
   get('#forget').click()
   await tick()
   expect(bridge.logout).toHaveBeenCalledWith(true)
+})
+it('silently ignores startup update check failure without showing an error banner', async () => {
+  bridge.checkUpdate.mockRejectedValue(offline)
+  await import('../src/main')
+  await tick()
+  expect(bridge.checkUpdate).toHaveBeenCalledTimes(1)
+  expect(get('aside').hidden).toBe(true)
+})
+it('shows update banner below higher-priority errors and installs with progress on click', async () => {
+  bridge.checkUpdate.mockResolvedValue({
+    version: '0.2.0',
+    currentVersion: '0.1.2',
+  })
+  bridge.live.mockRejectedValueOnce(offline)
+  let finishInstall!: () => void
+  bridge.installUpdate.mockImplementation(
+    () =>
+      new Promise<void>((r) => {
+        finishInstall = r
+      }),
+  )
+  const { on } = await import('../src/api/bridge')
+  await import('../src/main')
+  await tick()
+  expect(get('aside').hidden).toBe(false)
+  expect(get('aside span').textContent).toContain('오프라인')
+  expect(get('#action').textContent).toBe('재시도')
+  get('#refresh').click()
+  await tick()
+  expect(get('aside').hidden).toBe(false)
+  expect(get('aside span').textContent).toContain('v0.2.0')
+  expect(get('#action').textContent).toBe('업데이트')
+  get('#action').click()
+  expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
+  expect(get('#action').hidden).toBe(true)
+  const onProgress = vi
+    .mocked(on)
+    .mock.calls.find(([name]) => name === 'update-progress')?.[1]
+  expect(onProgress).toBeTypeOf('function')
+  onProgress?.({ downloaded: 50, total: 100, percent: 50 })
+  expect(get('aside span').textContent).toContain('50%')
+  expect(get('#action').hidden).toBe(true)
+  finishInstall()
+  await tick()
+})
+it('reports latest version and errors on manual tray check', async () => {
+  const { on } = await import('../src/api/bridge')
+  await import('../src/main')
+  await tick()
+  const onCheck = vi
+    .mocked(on)
+    .mock.calls.find(([name]) => name === 'check-update')?.[1]
+  expect(onCheck).toBeTypeOf('function')
+  onCheck?.(undefined)
+  await tick()
+  expect(get('aside').hidden).toBe(false)
+  expect(get('aside span').textContent).toContain('최신 버전')
+  expect(get('#action').textContent).toBe('닫기')
+  get('#action').click()
+  expect(get('aside').hidden).toBe(true)
+  bridge.checkUpdate.mockRejectedValueOnce({
+    kind: 'api_error',
+    message: '업데이트 확인 실패',
+  })
+  onCheck?.(undefined)
+  await tick()
+  expect(get('aside').hidden).toBe(false)
+  expect(get('aside span').textContent).toContain('업데이트 확인 실패')
+  expect(get('#action').textContent).toBe('닫기')
+  get('#action').click()
+  expect(get('aside').hidden).toBe(true)
+})
+it('blocks update installation while an event save is pending and recovers on install failure', async () => {
+  bridge.checkUpdate.mockResolvedValue({
+    version: '0.2.0',
+    currentVersion: '0.1.2',
+  })
+  let resolveEdit!: (v: unknown) => void
+  bridge.edit.mockImplementation(
+    () =>
+      new Promise((r) => {
+        resolveEdit = r
+      }),
+  )
+  await edit()
+  get('#save').click()
+  get('#action').click()
+  expect(bridge.installUpdate).not.toHaveBeenCalled()
+  resolveEdit({ ...event, title: '수정 중' })
+  await tick()
+  bridge.installUpdate.mockRejectedValueOnce({
+    kind: 'api_error',
+    message: '설치 오류',
+  })
+  get('#action').click()
+  await tick()
+  expect(bridge.installUpdate).toHaveBeenCalledTimes(1)
+  expect(get('aside span').textContent).toContain('설치 오류')
+  expect(get('#action').textContent).toBe('닫기')
+  get('#action').click()
+  expect(get('aside span').textContent).toContain('v0.2.0')
+  expect(get('#action').textContent).toBe('업데이트')
 })
