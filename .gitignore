@@ -5,6 +5,7 @@ src-tauri/gen/
 client_secret*.json
 .env*
 .superpowers/
+docs/superpowers/
 *.log
 *.pfx
 *.pem
